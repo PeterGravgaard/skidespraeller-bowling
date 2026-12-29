@@ -6,7 +6,9 @@ export type AvatarId =
   | "crown"
   | "fire"
   | "guitar"
-  | "beer";
+  | "beer"
+  | "bunny"
+  | "unicorn";
 
 export interface AvatarMeta {
   id: AvatarId;
@@ -25,6 +27,8 @@ export const AVATAR_LIST: AvatarMeta[] = [
   { id: "fire", label: "Ild", color: "#ff4838", emoji: "🔥" },
   { id: "guitar", label: "Rock", color: "#b56bff", emoji: "🎸" },
   { id: "beer", label: "Skål", color: "#52d17c", emoji: "🍺" },
+  { id: "bunny", label: "Kanin", color: "#ff7fd4", emoji: "🐰" },
+  { id: "unicorn", label: "Enhjørning", color: "#b084ff", emoji: "🦄" },
 ];
 
 export const AVATAR_META: Record<AvatarId, AvatarMeta> = Object.fromEntries(
@@ -84,7 +88,7 @@ export interface BallSnap {
 
 export interface SimEvent {
   t: number;
-  kind: "clack" | "thud" | "gutter" | "topple" | "clink";
+  kind: "clack" | "thud" | "gutter" | "topple" | "clink" | "boing";
   power: number;
   x: number;
   z: number;
@@ -96,6 +100,7 @@ export interface ThrowInput {
   ang: number;
   power: number;
   spin: number;
+  bumpers?: boolean;
 }
 
 export type ThrowResultKind =

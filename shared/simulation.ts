@@ -10,8 +10,8 @@ import {
   type ThrowResultKind,
 } from "./types.js";
 
-export const LANE_HW = 0.53;
-export const GUT_HW = 0.67;
+export const LANE_HW = 0.68;
+export const GUT_HW = 0.83;
 export const PIN_Z = 11;
 export const DECK_END = PIN_Z + 1.25;
 export const BALL_R = 0.13;
@@ -24,7 +24,7 @@ export const OIL_END_Z = 7.2;
 export const PIN_SPOTS: { x: number; z: number }[] = [];
 for (let r = 0; r < 4; r++) {
   for (let i = 0; i <= r; i++) {
-    PIN_SPOTS.push({ x: (i - r / 2) * 0.305, z: PIN_Z + r * 0.264 });
+    PIN_SPOTS.push({ x: (i - r / 2) * 0.325, z: PIN_Z + r * 0.268 });
   }
 }
 
@@ -164,11 +164,11 @@ function collide(a: Circ, ma: number, b: Circ, mb: number, isBall: boolean): num
 }
 
 export function sanitizeThrowInput(input: ThrowInput): ThrowInput {
-  const x = Number.isFinite(input.x) ? clamp(input.x, -0.4, 0.4) : 0;
-  const ang = Number.isFinite(input.ang) ? clamp(input.ang, -0.18, 0.18) : 0;
+  const x = Number.isFinite(input.x) ? clamp(input.x, -0.54, 0.54) : 0;
+  const ang = Number.isFinite(input.ang) ? clamp(input.ang, -0.2, 0.2) : 0;
   const power = Number.isFinite(input.power) ? clamp(input.power, 3.8, 11.5) : 7.5;
   const spin = Number.isFinite(input.spin) ? clamp(input.spin, -1, 1) : 0;
-  return { x, ang, power, spin };
+  return { x, ang, power, spin, bumpers: Boolean(input.bumpers) };
 }
 
 function round3(n: number): number {
@@ -208,6 +208,7 @@ export function simulateThrow(
   const events: SimEvent[] = [];
   let firstImpactTime: number | null = null;
   let lastClackT = -1;
+  let lastBoingT = -1;
 
   const pushFrame = () => {
     ballFrames.push({
@@ -279,7 +280,22 @@ export function simulateThrow(
       b.z += b.vz * FIXED_DT;
       b.rot += (sp * FIXED_DT) / BALL_R;
 
-      if (!b.gut && Math.abs(b.x) > LANE_HW - 0.015 && b.z < PIN_Z - 0.4) {
+      if (input.bumpers && b.z < PIN_Z - 0.35) {
+        const edge = LANE_HW - BALL_R * 0.55;
+        if (Math.abs(b.x) > edge) {
+          const sign = Math.sign(b.x);
+          b.x = sign * edge;
+          if (Math.sign(b.vx) === sign || Math.abs(b.vx) < 0.05) {
+            b.vx = -b.vx * 0.84;
+            if (Math.abs(b.vx) < 0.35) b.vx = -sign * 0.45;
+          }
+          b.spin *= -0.4;
+          if (t - lastBoingT > 0.15) {
+            lastBoingT = t;
+            events.push({ t: round3(t), kind: "boing", power: 0.9, x: round3(b.x), z: round3(b.z) });
+          }
+        }
+      } else if (!b.gut && Math.abs(b.x) > LANE_HW - 0.015 && b.z < PIN_Z - 0.4) {
         b.gut = true;
         events.push({ t: round3(t), kind: "gutter", power: 1, x: round3(b.x), z: round3(b.z) });
       }
@@ -526,8 +542,8 @@ export function computeAiThrow(
   const startX = clamp(
     (level === "pro" ? 0.18 * -Math.sign(targetX || 1) : targetX * 0.45) +
       (rng() - 0.5) * spread,
-    -0.36,
-    0.36,
+    -0.48,
+    0.48,
   );
   const directAng = Math.atan2(targetX - startX, PIN_Z);
   const useHook = level !== "easy" && standing.length === 10 && rng() < 0.65;

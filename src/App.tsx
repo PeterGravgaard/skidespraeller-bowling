@@ -22,7 +22,7 @@ import {
   type ThrowReplay,
 } from "../shared/types";
 import { soundEngine } from "./audio/soundEngine";
-import { AudioControls } from "./components/AudioControls";
+import { AudioControls, type FunnySoundId } from "./components/AudioControls";
 import { AvatarBadge } from "./components/AvatarBadge";
 import { GameOverModal } from "./components/GameOverModal";
 import { LocalSetupModal } from "./components/LocalSetupModal";
@@ -52,11 +52,22 @@ interface ToastReaction {
   remaining: number;
 }
 
+const KIDS_PREF_KEY = "skidespraeller_kids_v1";
+
+function loadKidsMode(): boolean {
+  try {
+    return localStorage.getItem(KIDS_PREF_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 const SPECTATOR_REACTIONS = [
   { emoji: "🔔", text: "Koklokke!" },
-  { emoji: "😂", text: "Haha!" },
-  { emoji: "🔥", text: "Vildt!" },
-  { emoji: "😱", text: "Hvad?!" },
+  { emoji: "💨", text: "Prut!" },
+  { emoji: "📯", text: "Truthorn!" },
+  { emoji: "🤡", text: "Dyt-dyt!" },
+  { emoji: "🐰", text: "Boing!" },
   { emoji: "🤪", text: "Skidespræller!" },
 ];
 
@@ -110,6 +121,7 @@ interface GameEngineRef {
   } | null;
   pendingOnlineState: RoomSnapshot | null;
   showHint: boolean;
+  kidsMode: boolean;
   myPlayerId: string | null;
   hostId: string | null;
   lastAimSent: number;
@@ -132,6 +144,7 @@ export default function App() {
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [initialRoomCode] = useState<string | undefined>(getInitialRoomParam);
   const [sfxOn, setSfxOn] = useState(soundEngine.sfxEnabled);
+  const [kidsMode, setKidsMode] = useState<boolean>(loadKidsMode);
   const [, setVersion] = useState(0);
 
   const forceUi = () => setVersion((v) => v + 1);
@@ -160,6 +173,7 @@ export default function App() {
     pendingOutcome: null,
     pendingOnlineState: null,
     showHint: true,
+    kidsMode: loadKidsMode(),
     myPlayerId: null,
     hostId: null,
     lastAimSent: 0,
@@ -269,6 +283,9 @@ export default function App() {
     g.streakBannerShown = false;
     rendererRef.current?.triggerThrowLean();
     soundEngine.whoosh(replay.input.power / 11);
+    if (replay.input.power >= 10.4) {
+      soundEngine.slideWhistleUp();
+    }
     soundEngine.rumbleStart();
 
     // Store banter/streak preview for end of roll
@@ -317,10 +334,12 @@ export default function App() {
     if (replay.resultKind === "strike") {
       soundEngine.strike();
       rendererRef.current?.spawnStrikeBurst();
+      rendererRef.current?.triggerBunnyJump(2.2);
       rendererRef.current?.addShake(0.55);
     } else if (replay.resultKind === "split_spare" || replay.resultKind === "spare") {
       soundEngine.spare();
       rendererRef.current?.spawnStrikeBurst();
+      rendererRef.current?.triggerBunnyJump(1.7);
       rendererRef.current?.addShake(0.3);
     } else if (replay.resultKind === "gutter" || replay.resultKind === "miss") {
       soundEngine.sad();
@@ -509,9 +528,14 @@ export default function App() {
         }
       },
       onReaction: (reaction: ReactionMessage) => {
-        if (reaction.emoji === "🔔") {
-          soundEngine.playBell(0.32);
-        }
+        if (reaction.emoji === "🔔") soundEngine.playBell(0.32);
+        else if (reaction.emoji === "💨") soundEngine.fartPffft();
+        else if (reaction.emoji === "📯") soundEngine.partyHorn();
+        else if (reaction.emoji === "🤡") soundEngine.honk();
+        else if (reaction.emoji === "🐰") {
+          soundEngine.boing();
+          rendererRef.current?.triggerBunnyJump(1.4);
+        } else if (reaction.emoji === "🤪") soundEngine.playSkide();
         showReaction(
           reaction.avatar,
           reaction.color,
@@ -590,6 +614,7 @@ export default function App() {
             g.aiTimer = 0;
             const rng = mulberry32(Math.floor(Math.random() * 2_000_000_000) + 1);
             const aiInput = computeAiThrow(g.standingMask, curPlayer.aiLevel ?? "normal", rng);
+            aiInput.bumpers = g.kidsMode;
             g.aimX = aiInput.x;
             executeLocalThrow(aiInput);
           }
@@ -631,6 +656,11 @@ export default function App() {
             renderer.spawnImpact(ev.x, ev.z, 0.45);
           } else if (ev.kind === "gutter") {
             soundEngine.gutter();
+          } else if (ev.kind === "boing") {
+            soundEngine.boing();
+            renderer.spawnRainbowBoing(ev.x, ev.z);
+            renderer.triggerBumperFlash(ev.x < 0 ? -1 : 1);
+            renderer.triggerBunnyJump(0.9);
           } else if (ev.kind === "clink") {
             soundEngine.clink(ev.power);
           }
@@ -698,6 +728,7 @@ export default function App() {
           sweepProgress,
           banner: g.banner,
           slowMoActive,
+          kidsMode: g.kidsMode,
         },
         dt,
       );
@@ -730,7 +761,7 @@ export default function App() {
       if (!isMyLocalOrOnlineTurn()) return;
       if (e.cancelable) e.preventDefault();
       const p = getPt(e);
-      const x = clamp(renderer.laneXFromScreen(p.x), -0.4, 0.4);
+      const x = clamp(renderer.laneXFromScreen(p.x), -0.54, 0.54);
       const mode: ActiveDrag["mode"] = renderer.isInPositionZone(p.y) ? "position" : "aim";
       gRef.current.drag = {
         mode,
@@ -762,7 +793,7 @@ export default function App() {
           d.sy = p.y;
           d.pts = [{ x: p.x, y: p.y, t: now }];
         } else {
-          emitAim(clamp(renderer.laneXFromScreen(p.x), -0.4, 0.4));
+          emitAim(clamp(renderer.laneXFromScreen(p.x), -0.54, 0.54));
         }
       }
     };
@@ -788,12 +819,13 @@ export default function App() {
         return;
       }
 
+      const fullShot: ThrowInput = { ...shot, bumpers: g.kidsMode };
       if (g.mode === "online") {
-        netRef.current?.send({ type: "throw_ball", input: shot });
+        netRef.current?.send({ type: "throw_ball", input: fullShot });
         // Optimistic lock until server broadcasts replay
         g.showHint = false;
       } else {
-        executeLocalThrow(shot);
+        executeLocalThrow(fullShot);
       }
     };
 
@@ -805,12 +837,12 @@ export default function App() {
       if (!isMyLocalOrOnlineTurn()) return;
       const g = gRef.current;
       if (e.code === "ArrowLeft") {
-        emitAim(clamp(g.aimX - 0.04, -0.4, 0.4));
+        emitAim(clamp(g.aimX - 0.05, -0.54, 0.54));
       } else if (e.code === "ArrowRight") {
-        emitAim(clamp(g.aimX + 0.04, -0.4, 0.4));
+        emitAim(clamp(g.aimX + 0.05, -0.54, 0.54));
       } else if (e.code === "Space" || e.code === "ArrowUp") {
         e.preventDefault();
-        const shot: ThrowInput = { x: g.aimX, ang: -g.aimX * 0.055, power: 8.8, spin: 0 };
+        const shot: ThrowInput = { x: g.aimX, ang: -g.aimX * 0.055, power: 8.8, spin: 0, bumpers: g.kidsMode };
         if (g.mode === "online") {
           netRef.current?.send({ type: "throw_ball", input: shot });
         } else {
@@ -868,6 +900,36 @@ export default function App() {
     const next = !sfxOn;
     setSfxOn(next);
     soundEngine.setSfxEnabled(next);
+  };
+
+  const handleToggleKidsMode = () => {
+    soundEngine.unlock();
+    const next = !kidsMode;
+    setKidsMode(next);
+    gRef.current.kidsMode = next;
+    try {
+      localStorage.setItem(KIDS_PREF_KEY, next ? "1" : "0");
+    } catch {
+      // ignore
+    }
+    if (next) {
+      soundEngine.bunnyHop();
+      rendererRef.current?.triggerBunnyJump(1.6);
+      setBanner("🐰 BØRNE-SJOV!", "Kaniner, regnbue & bander er TIL!", 1.5);
+    } else {
+      soundEngine.click();
+    }
+  };
+
+  const handlePlayFunny = (sound: FunnySoundId) => {
+    soundEngine.unlock();
+    if (sound === "fart") soundEngine.fartPffft();
+    else if (sound === "horn") soundEngine.partyHorn();
+    else if (sound === "honk") soundEngine.honk();
+    else if (sound === "boing") {
+      soundEngine.boing();
+      rendererRef.current?.triggerBunnyJump(1.2);
+    }
   };
 
   const handleTestSound = () => {
@@ -958,13 +1020,18 @@ export default function App() {
       <AudioControls
         showMenuBtn={uiScreen !== "menu"}
         sfxOn={sfxOn}
+        kidsMode={kidsMode}
         onToggleSfx={handleToggleSfx}
+        onToggleKidsMode={handleToggleKidsMode}
+        onPlayFunny={handlePlayFunny}
         onTestSound={handleTestSound}
         onMenu={returnToMenu}
       />
 
       {uiScreen === "menu" && (
         <MenuScreen
+          kidsMode={kidsMode}
+          onToggleKidsMode={handleToggleKidsMode}
           onQuickPlay={() => startLocalGame(QUICK_ROSTER)}
           onOpenOnline={openOnlineLobby}
           onOpenLocalSetup={() => {

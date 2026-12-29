@@ -75,9 +75,23 @@ test("simulation: pocket throw knocks down pins and gutter registers gutter", ()
   const pocket = simulateThrow({ x: 0.06, ang: 0.002, power: 9.5, spin: -0.05 }, FULL_RACK_MASK, 0, 42);
   assert.ok(pocket.knocked >= 4, `expected pocket hit to knock pins, got ${pocket.knocked}`);
 
-  const gutter = simulateThrow({ x: 0.39, ang: 0.14, power: 8.5, spin: 0 }, FULL_RACK_MASK, 0, 42);
+  const gutter = simulateThrow({ x: 0.52, ang: 0.16, power: 8.5, spin: 0 }, FULL_RACK_MASK, 0, 42);
   assert.equal(gutter.knocked, 0);
   assert.equal(gutter.resultKind, "gutter");
+});
+
+test("simulation: kids mode bumpers bounce ball with boing event and prevent gutter", () => {
+  const bounced = simulateThrow(
+    { x: 0.52, ang: 0.16, power: 9.0, spin: 0, bumpers: true },
+    FULL_RACK_MASK,
+    0,
+    42,
+  );
+  assert.notEqual(bounced.resultKind, "gutter");
+  assert.ok(
+    bounced.events.some((e) => e.kind === "boing"),
+    "expected bumper throw to emit a boing event",
+  );
 });
 
 test("simulation: AI produces valid throw inputs across levels", () => {

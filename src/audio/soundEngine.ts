@@ -476,9 +476,229 @@ class SoundEngine {
     this.noise(0.035, { type: "highpass", f: 5000, vol: 0.1 * k });
   }
 
+  boing() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    try {
+      const t0 = ac.currentTime;
+      const osc = ac.createOscillator();
+      const g = ac.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(150, t0);
+      osc.frequency.exponentialRampToValueAtTime(560, t0 + 0.08);
+      osc.frequency.exponentialRampToValueAtTime(240, t0 + 0.16);
+      osc.frequency.exponentialRampToValueAtTime(490, t0 + 0.24);
+      osc.frequency.exponentialRampToValueAtTime(300, t0 + 0.36);
+
+      const vib = ac.createOscillator();
+      const vibG = ac.createGain();
+      vib.frequency.value = 26;
+      vibG.gain.value = 34;
+      vib.connect(vibG);
+      vibG.connect(osc.frequency);
+
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.exponentialRampToValueAtTime(0.42, t0 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.39);
+      osc.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(t0);
+      vib.start(t0);
+      osc.stop(t0 + 0.42);
+      vib.stop(t0 + 0.42);
+    } catch {
+      // ignore
+    }
+  }
+
+  slideWhistleDown() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    try {
+      const t0 = ac.currentTime;
+      const osc = ac.createOscillator();
+      const g = ac.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(1350, t0);
+      osc.frequency.exponentialRampToValueAtTime(230, t0 + 0.62);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.exponentialRampToValueAtTime(0.24, t0 + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.66);
+      osc.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(t0);
+      osc.stop(t0 + 0.68);
+      this.noise(0.5, { type: "bandpass", f: 1800, to: 500, vol: 0.05, q: 4 });
+    } catch {
+      // ignore
+    }
+  }
+
+  slideWhistleUp() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    try {
+      const t0 = ac.currentTime;
+      const osc = ac.createOscillator();
+      const g = ac.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(320, t0);
+      osc.frequency.exponentialRampToValueAtTime(1450, t0 + 0.26);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.exponentialRampToValueAtTime(0.22, t0 + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3);
+      osc.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(t0);
+      osc.stop(t0 + 0.32);
+    } catch {
+      // ignore
+    }
+  }
+
+  honk() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    [0, 0.17].forEach((delay) => {
+      try {
+        const t0 = ac.currentTime + delay;
+        const bp = ac.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.value = 1080;
+        bp.Q.value = 2.4;
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.exponentialRampToValueAtTime(0.36, t0 + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.13);
+        [330, 415].forEach((freq) => {
+          const o = ac.createOscillator();
+          o.type = "sawtooth";
+          o.frequency.setValueAtTime(freq, t0);
+          o.frequency.linearRampToValueAtTime(freq * 0.94, t0 + 0.12);
+          o.connect(bp);
+          o.start(t0);
+          o.stop(t0 + 0.15);
+        });
+        bp.connect(g);
+        g.connect(this.sfxBus!);
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  fartPffft() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    try {
+      const t0 = ac.currentTime;
+      const osc = ac.createOscillator();
+      const lfo = ac.createOscillator();
+      const lfoG = ac.createGain();
+      const fl = ac.createBiquadFilter();
+      const g = ac.createGain();
+
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(76, t0);
+      osc.frequency.exponentialRampToValueAtTime(42, t0 + 0.42);
+
+      lfo.type = "sine";
+      lfo.frequency.setValueAtTime(28, t0);
+      lfo.frequency.linearRampToValueAtTime(17, t0 + 0.42);
+      lfoG.gain.value = 0.2;
+
+      fl.type = "lowpass";
+      fl.frequency.setValueAtTime(340, t0);
+      fl.frequency.linearRampToValueAtTime(160, t0 + 0.42);
+
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.exponentialRampToValueAtTime(0.42, t0 + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.44);
+
+      lfo.connect(lfoG);
+      lfoG.connect(g.gain);
+      osc.connect(fl);
+      fl.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(t0);
+      lfo.start(t0);
+      osc.stop(t0 + 0.46);
+      lfo.stop(t0 + 0.46);
+
+      this.noise(0.36, { type: "bandpass", f: 560, to: 210, vol: 0.16, q: 1.6 });
+    } catch {
+      // ignore
+    }
+  }
+
+  partyHorn() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    try {
+      const t0 = ac.currentTime;
+      const bp = ac.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(750, t0);
+      bp.frequency.exponentialRampToValueAtTime(1600, t0 + 0.25);
+      bp.Q.value = 1.8;
+
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.exponentialRampToValueAtTime(0.3, t0 + 0.03);
+      g.gain.setValueAtTime(0.26, t0 + 0.34);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.56);
+
+      (["sawtooth", "square"] as OscillatorType[]).forEach((type, i) => {
+        const o = ac.createOscillator();
+        o.type = type;
+        o.frequency.setValueAtTime(260 + i * 8, t0);
+        o.frequency.exponentialRampToValueAtTime(520 + i * 12, t0 + 0.2);
+        o.connect(bp);
+        o.start(t0);
+        o.stop(t0 + 0.58);
+      });
+      bp.connect(g);
+      g.connect(this.sfxBus);
+
+      // Little sparkle chime after the toot
+      [76, 79, 84, 88].forEach((m, i) =>
+        this.tone(mf(m), 0.2, { type: "triangle", vol: 0.11, delay: 0.18 + i * 0.05 }),
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  bunnyHop() {
+    if (!this.prefs.sfxOn) return;
+    this.tone(380, 0.11, { type: "sine", to: 880, vol: 0.22, delay: 0 });
+    this.tone(520, 0.12, { type: "sine", to: 1120, vol: 0.2, delay: 0.1 });
+  }
+
+  taDa() {
+    if (!this.prefs.sfxOn) return;
+    [60, 64, 67].forEach((m) =>
+      this.tone(mf(m), 0.22, { type: "triangle", vol: 0.14, delay: 0 }),
+    );
+    [67, 71, 74, 79].forEach((m) =>
+      this.tone(mf(m), 0.85, { type: "triangle", vol: 0.16, delay: 0.18 }),
+    );
+    this.partyHorn();
+  }
+
   gutter() {
     this.noise(0.35, { type: "lowpass", f: 400, to: 120, vol: 0.35 });
     this.tone(140, 0.3, { type: "square", to: 70, vol: 0.06 });
+    this.slideWhistleDown();
+    if (Math.random() < 0.45) {
+      window.setTimeout(() => this.fartPffft(), 420);
+    }
   }
 
   sad() {
@@ -490,6 +710,7 @@ class SoundEngine {
   spare() {
     this.cowbell(0.34, 0.3, 0);
     this.cowbell(0.38, 1.2, 0.16);
+    this.partyHorn();
     [67, 72, 76, 79].forEach((m, i) =>
       this.tone(mf(m), 0.3, { type: "triangle", vol: 0.14, delay: i * 0.08 }),
     );
@@ -499,6 +720,7 @@ class SoundEngine {
     [0, 0.13, 0.26, 0.39].forEach((d) => this.cowbell(0.34, 0.35, d));
     this.cowbell(0.42, 2.0, 0.55);
     this.cowbell(0.25, 2.0, 0.55, 1.5);
+    window.setTimeout(() => this.partyHorn(), 220);
     [60, 64, 67, 72, 76, 79, 84].forEach((m, i) => {
       this.tone(mf(m), 0.35, { type: "square", vol: 0.05, delay: i * 0.065 });
       this.tone(mf(m), 0.4, { type: "triangle", vol: 0.12, delay: i * 0.065 });
@@ -510,6 +732,7 @@ class SoundEngine {
   }
 
   over() {
+    this.taDa();
     [60, 64, 67, 72, 67, 72, 76, 79].forEach((m, i) =>
       this.tone(mf(m), 0.3, { type: "triangle", vol: 0.12, delay: i * 0.12 }),
     );

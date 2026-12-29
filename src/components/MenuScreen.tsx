@@ -3,13 +3,22 @@ import { loadHighScores } from "../game/storage";
 import { AvatarBadge } from "./AvatarBadge";
 
 interface Props {
+  kidsMode: boolean;
+  onToggleKidsMode: () => void;
   onQuickPlay: () => void;
   onOpenOnline: () => void;
   onOpenLocalSetup: () => void;
   onTestSound: () => void;
 }
 
-export function MenuScreen({ onQuickPlay, onOpenOnline, onOpenLocalSetup, onTestSound }: Props) {
+export function MenuScreen({
+  kidsMode,
+  onToggleKidsMode,
+  onQuickPlay,
+  onOpenOnline,
+  onOpenLocalSetup,
+  onTestSound,
+}: Props) {
   const [showScores, setShowScores] = useState(false);
   const [showTip, setShowTip] = useState(false);
   const scores = loadHighScores();
@@ -36,6 +45,13 @@ export function MenuScreen({ onQuickPlay, onOpenOnline, onOpenLocalSetup, onTest
           </button>
           <button className="btn-amber" onClick={onOpenLocalSetup}>
             👥 Lokal kamp (2–4 spillere / AI)
+          </button>
+          <button
+            type="button"
+            className={`btn-kids-toggle ${kidsMode ? "on" : ""}`}
+            onClick={onToggleKidsMode}
+          >
+            🐰 Børne-sjov (kaniner & bander): {kidsMode ? "TIL" : "FRA"}
           </button>
         </div>
 

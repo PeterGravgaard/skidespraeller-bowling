@@ -281,7 +281,7 @@ export function createBowlingServer(opts: ServerOptions = {}) {
     }, delay);
   };
 
-  const executeThrow = (room: Room, rawInput: { x: number; ang: number; power: number; spin: number }) => {
+  const executeThrow = (room: Room, rawInput: { x: number; ang: number; power: number; spin: number; bumpers?: boolean }) => {
     if (room.phase !== "playing" || room.throwing) return;
     room.throwing = true;
     room.lastActivity = Date.now();
@@ -625,7 +625,7 @@ export function createBowlingServer(opts: ServerOptions = {}) {
       if (room.phase !== "playing" || room.throwing) return;
       const curPlayer = room.players[room.cur];
       if (!curPlayer || curPlayer.id !== player.id) return;
-      const aimX = Number.isFinite(msg.aimX) ? Math.max(-0.4, Math.min(0.4, msg.aimX)) : 0;
+      const aimX = Number.isFinite(msg.aimX) ? Math.max(-0.54, Math.min(0.54, msg.aimX)) : 0;
       curPlayer.aimX = aimX;
       broadcast(room, { type: "aim_update", playerIndex: room.cur, aimX }, player.id);
       return;
