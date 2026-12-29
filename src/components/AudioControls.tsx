@@ -1,6 +1,18 @@
 import { useState } from "react";
 
-export type FunnySoundId = "fart" | "horn" | "honk" | "boing";
+export type FunnySoundId =
+  | "vanessa"
+  | "bo"
+  | "fart"
+  | "burp"
+  | "duck"
+  | "moo"
+  | "trombone"
+  | "squeak"
+  | "horn"
+  | "honk"
+  | "boing"
+  | "giggle";
 
 interface Props {
   showMenuBtn: boolean;
@@ -12,6 +24,21 @@ interface Props {
   onTestSound: () => void;
   onMenu: () => void;
 }
+
+const FUNNY_BUTTONS: { id: FunnySoundId; label: string }[] = [
+  { id: "vanessa", label: "👧 Vanessa" },
+  { id: "bo", label: "👨 Bo" },
+  { id: "fart", label: "💨 Prut" },
+  { id: "burp", label: "🤢 Bøvs" },
+  { id: "duck", label: "🦆 Rap-rap" },
+  { id: "moo", label: "🐮 Muh" },
+  { id: "trombone", label: "🎺 Wah-wah" },
+  { id: "squeak", label: "🧸 Piv" },
+  { id: "horn", label: "📯 Trut" },
+  { id: "honk", label: "🤡 Dyt" },
+  { id: "boing", label: "🐰 Boing" },
+  { id: "giggle", label: "😂 Grin" },
+];
 
 export function AudioControls({
   showMenuBtn,
@@ -78,20 +105,18 @@ export function AudioControls({
               <span>Test lyd</span>
               <span>🔔</span>
             </button>
-            <div className="soundboard-label">Sjove lyde:</div>
+            <div className="soundboard-label">Stemmer &amp; sjove lyde:</div>
             <div className="soundboard-grid">
-              <button type="button" className="funny-btn" onClick={() => onPlayFunny("fart")}>
-                💨 Prut
-              </button>
-              <button type="button" className="funny-btn" onClick={() => onPlayFunny("horn")}>
-                📯 Trut
-              </button>
-              <button type="button" className="funny-btn" onClick={() => onPlayFunny("honk")}>
-                🤡 Dyt
-              </button>
-              <button type="button" className="funny-btn" onClick={() => onPlayFunny("boing")}>
-                🐰 Boing
-              </button>
+              {FUNNY_BUTTONS.map((btn) => (
+                <button
+                  key={btn.id}
+                  type="button"
+                  className="funny-btn"
+                  onClick={() => onPlayFunny(btn.id)}
+                >
+                  {btn.label}
+                </button>
+              ))}
             </div>
           </div>
         )}

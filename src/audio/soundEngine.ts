@@ -1,11 +1,13 @@
-type ClipName = "voice" | "hit" | "bell";
+type ClipName = "voice_bo" | "voice_vanessa" | "hit" | "bell";
 
 const CLIP_URLS: Record<ClipName, string> = {
-  voice: `${import.meta.env.BASE_URL}assets/skidespraeller.mp3`,
+  voice_bo: `${import.meta.env.BASE_URL}assets/skidespraeller.mp3`,
+  voice_vanessa: `${import.meta.env.BASE_URL}assets/skidespraeller_vanessa.mp3`,
   hit: `${import.meta.env.BASE_URL}assets/kegle_hit.mp3`,
   bell: `${import.meta.env.BASE_URL}assets/koklokke.mp3`,
 };
 
+const ALL_CLIPS: ClipName[] = ["voice_bo", "voice_vanessa", "hit", "bell"];
 const PREF_KEY = "skidespraeller_audio_v3";
 
 interface AudioPrefs {
@@ -17,9 +19,7 @@ function loadPrefs(): AudioPrefs {
     const raw = localStorage.getItem(PREF_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AudioPrefs>;
-      return {
-        sfxOn: parsed.sfxOn !== false,
-      };
+      return { sfxOn: parsed.sfxOn !== false };
     }
   } catch {
     // ignore storage errors
@@ -56,17 +56,36 @@ class SoundEngine {
   private noiseBuf: AudioBuffer | null = null;
   private rumbleNode: { s: AudioBufferSourceNode; g: GainNode; fl: BiquadFilterNode } | null = null;
 
-  private clipPool: Record<ClipName, HTMLAudioElement[]> = { voice: [], hit: [], bell: [] };
-  private clipUnlocked: Record<ClipName, boolean> = { voice: false, hit: false, bell: false };
-  private clipUnlocking: Record<ClipName, boolean> = { voice: false, hit: false, bell: false };
+  // Decoded Web Audio buffers for zero-stutter, low-latency playback
+  private buffers: Partial<Record<ClipName, AudioBuffer>> = {};
+  private bufferLoading: Partial<Record<ClipName, boolean>> = {};
+  private pendingVoice: ClipName | null = null;
+  private pendingVoiceAt = 0;
 
-  private voiceBuf: AudioBuffer | null = null;
-  private voiceLoading = false;
-  private voicePendingAt = 0;
+  // HTML5 <audio> fallback pool (used only if buffer isn't decoded yet)
+  private clipPool: Record<ClipName, HTMLAudioElement[]> = {
+    voice_bo: [],
+    voice_vanessa: [],
+    hit: [],
+    bell: [],
+  };
+  private clipUnlocked: Record<ClipName, boolean> = {
+    voice_bo: false,
+    voice_vanessa: false,
+    hit: false,
+    bell: false,
+  };
+  private clipUnlocking: Record<ClipName, boolean> = {
+    voice_bo: false,
+    voice_vanessa: false,
+    hit: false,
+    bell: false,
+  };
 
   private prefs: AudioPrefs = loadPrefs();
   private lastClack = 0;
   private bellNext = 0;
+  private voiceToggle = 0;
 
   get sfxEnabled(): boolean {
     return this.prefs.sfxOn;
@@ -103,6 +122,50 @@ class SoundEngine {
     return this.ac;
   }
 
+  private loadBuffer(name: ClipName) {
+    if (!this.ac || this.buffers[name] || this.bufferLoading[name]) return;
+    this.bufferLoading[name] = true;
+    fetch(CLIP_URLS[name])
+      .then((res) => res.arrayBuffer())
+      .then((buf) => {
+        if (!this.ac) {
+          this.bufferLoading[name] = false;
+          return null;
+        }
+        return this.ac.decodeAudioData(buf);
+      })
+      .then((decoded) => {
+        this.bufferLoading[name] = false;
+        if (!decoded) return;
+        this.buffers[name] = decoded;
+        if (this.pendingVoice === name && performance.now() - this.pendingVoiceAt < 3000) {
+          this.pendingVoice = null;
+          this.playBuffer(name, 1.3);
+        }
+      })
+      .catch(() => {
+        this.bufferLoading[name] = false;
+      });
+  }
+
+  private playBuffer(name: ClipName, vol = 1): boolean {
+    if (!this.prefs.sfxOn || !this.ac || !this.sfxBus) return false;
+    const buf = this.buffers[name];
+    if (!buf) return false;
+    try {
+      const src = this.ac.createBufferSource();
+      src.buffer = buf;
+      const g = this.ac.createGain();
+      g.gain.value = vol;
+      src.connect(g);
+      g.connect(this.sfxBus);
+      src.start(0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private makeClipEl(name: ClipName): HTMLAudioElement | null {
     try {
       const el = document.createElement("audio");
@@ -120,39 +183,10 @@ class SoundEngine {
   private poolFor(name: ClipName): HTMLAudioElement[] {
     const pool = this.clipPool[name];
     if (!pool.length) {
-      const count = name === "voice" ? 1 : 4;
-      for (let i = 0; i < count; i++) {
-        const el = this.makeClipEl(name);
-        if (el) pool.push(el);
-      }
+      const el = this.makeClipEl(name);
+      if (el) pool.push(el);
     }
     return pool;
-  }
-
-  private loadVoiceBuffer() {
-    if (!this.ac || this.voiceBuf || this.voiceLoading) return;
-    this.voiceLoading = true;
-    fetch(CLIP_URLS.voice)
-      .then((res) => res.arrayBuffer())
-      .then((buf) => {
-        if (!this.ac) {
-          this.voiceLoading = false;
-          return;
-        }
-        return this.ac.decodeAudioData(buf);
-      })
-      .then((decoded) => {
-        this.voiceLoading = false;
-        if (!decoded) return;
-        this.voiceBuf = decoded;
-        if (this.voicePendingAt && performance.now() - this.voicePendingAt < 3500) {
-          this.playVoiceWeb();
-        }
-        this.voicePendingAt = 0;
-      })
-      .catch(() => {
-        this.voiceLoading = false;
-      });
   }
 
   unlock(): void {
@@ -174,46 +208,41 @@ class SoundEngine {
       } catch {
         // ignore
       }
-      this.loadVoiceBuffer();
+      // Decode all 4 clips once into Web Audio memory buffers (zero stutter during gameplay!)
+      for (const name of ALL_CLIPS) {
+        this.loadBuffer(name);
+      }
     }
 
-    // Unlock HTML5 <audio> pools (audible even when iPhone silent switch is on)
-    (Object.keys(CLIP_URLS) as ClipName[]).forEach((name) => {
+    // Unlock HTML5 voice fallback elements only once inside user gesture (for iOS silent switch)
+    (["voice_bo", "voice_vanessa"] as ClipName[]).forEach((name) => {
       if (this.clipUnlocked[name] || this.clipUnlocking[name]) return;
       const pool = this.poolFor(name);
       if (!pool.length) return;
       this.clipUnlocking[name] = true;
-      let left = pool.length;
-      pool.forEach((el) => {
-        const done = (ok: boolean) => {
-          if (ok && el.volume === 0) {
-            try {
-              el.pause();
-              el.currentTime = 0;
-            } catch {
-              // ignore
-            }
+      const el = pool[0];
+      const done = (ok: boolean) => {
+        if (ok && el.volume === 0) {
+          try {
+            el.pause();
+            el.currentTime = 0;
+          } catch {
+            // ignore
           }
-          if (el.volume === 0) el.volume = 1;
-          left--;
-          if (left <= 0) {
-            this.clipUnlocking[name] = false;
-            if (ok) this.clipUnlocked[name] = true;
-          }
-        };
-        try {
-          el.muted = false;
-          el.volume = 0;
-          const pr = el.play();
-          if (pr && typeof pr.then === "function") {
-            pr.then(() => done(true), () => done(false));
-          } else {
-            done(true);
-          }
-        } catch {
-          done(false);
         }
-      });
+        if (el.volume === 0) el.volume = 1;
+        this.clipUnlocking[name] = false;
+        if (ok) this.clipUnlocked[name] = true;
+      };
+      try {
+        el.muted = false;
+        el.volume = 0;
+        const pr = el.play();
+        if (pr && typeof pr.then === "function") pr.then(() => done(true), () => done(false));
+        else done(true);
+      } catch {
+        done(false);
+      }
     });
   }
 
@@ -223,8 +252,8 @@ class SoundEngine {
     if (this.sfxBus) this.sfxBus.gain.value = on ? 1.1 : 0;
     if (!on) {
       this.rumbleStop();
-      this.voicePendingAt = 0;
-      (Object.keys(this.clipPool) as ClipName[]).forEach((name) => {
+      this.pendingVoice = null;
+      for (const name of ALL_CLIPS) {
         this.clipPool[name].forEach((el) => {
           try {
             el.pause();
@@ -232,70 +261,46 @@ class SoundEngine {
             // ignore
           }
         });
-      });
+      }
     }
   }
 
   private playClip(name: ClipName, vol = 1): boolean {
     if (!this.prefs.sfxOn) return false;
+    // Fast path: decoded Web Audio buffer (zero main-thread hitching!)
+    if (this.playBuffer(name, vol)) return true;
+
+    // Fallback: HTML5 <audio> element while buffer is still decoding
     const pool = this.poolFor(name);
     if (!pool.length) return false;
-    let el = pool.find((e) => e.paused || e.ended);
-    if (!el) {
-      el = pool[0];
-      for (const item of pool) {
-        if (item.currentTime > el.currentTime) el = item;
-      }
-    }
+    const el = pool[0];
     try {
-      el.pause();
       el.currentTime = 0;
       el.muted = false;
       el.volume = clamp(vol, 0, 1);
-      const pr = el.play();
-      if (pr && typeof pr.then === "function") {
-        pr.then(
-          () => {
-            this.clipUnlocked[name] = true;
-          },
-          () => {
-            if (name === "voice") this.playVoiceWeb();
-          },
-        );
-      }
+      quiet(el.play());
       return true;
     } catch {
       return false;
     }
   }
 
-  private playVoiceWeb() {
+  playSkide(which: "bo" | "vanessa" | "auto" = "auto") {
     if (!this.prefs.sfxOn) return;
-    const ac = this.ensureContext();
-    if (!ac || !this.sfxBus) return;
-    if (!this.voiceBuf) {
-      this.voicePendingAt = performance.now();
-      this.loadVoiceBuffer();
-      return;
+    let clip: ClipName;
+    if (which === "bo") clip = "voice_bo";
+    else if (which === "vanessa") clip = "voice_vanessa";
+    else {
+      clip = this.voiceToggle % 2 === 0 ? "voice_vanessa" : "voice_bo";
+      this.voiceToggle++;
     }
-    try {
-      const src = ac.createBufferSource();
-      src.buffer = this.voiceBuf;
-      const g = ac.createGain();
-      g.gain.value = 1.4;
-      src.connect(g);
-      g.connect(this.sfxBus);
-      src.start(0);
-    } catch {
-      // ignore
-    }
-  }
 
-  playSkide() {
-    if (!this.prefs.sfxOn) return;
-    if (!this.playClip("voice", 1)) {
-      this.playVoiceWeb();
-    }
+    if (this.playBuffer(clip, 1.35)) return;
+    this.pendingVoice = clip;
+    this.pendingVoiceAt = performance.now();
+    this.ensureContext();
+    this.loadBuffer(clip);
+    this.playClip(clip, 1);
   }
 
   testSound() {
@@ -303,8 +308,8 @@ class SoundEngine {
     savePrefs(this.prefs);
     if (this.sfxBus) this.sfxBus.gain.value = 1.1;
     this.unlock();
-    this.playSkide();
-    window.setTimeout(() => this.playBell(0.42), 850);
+    this.playSkide("vanessa");
+    window.setTimeout(() => this.playBell(0.42), 1050);
   }
 
   private getNoise(): AudioBuffer {
@@ -424,7 +429,7 @@ class SoundEngine {
     const delay = this.bellNext - now;
     if (delay > 1.2) return;
     this.cowbell(vol, 0.48, delay, 0.96 + Math.random() * 0.08);
-    this.playClip("bell", clamp(vol * 2.1, 0.3, 1));
+    this.playBuffer("bell", clamp(vol * 1.9, 0.3, 1));
     this.bellNext += 0.1;
   }
 
@@ -450,10 +455,10 @@ class SoundEngine {
 
   clack(k: number) {
     if (!this.prefs.sfxOn) return;
-    this.playClip("hit", clamp(k, 0.35, 1));
+    this.playBuffer("hit", clamp(k, 0.35, 1));
     if (!this.ac) return;
     const now = this.ac.currentTime;
-    if (now - this.lastClack < 0.028) return;
+    if (now - this.lastClack < 0.032) return;
     this.lastClack = now;
     const v = clamp(k, 0.18, 1);
     this.noise(0.065, { type: "highpass", f: 3000, vol: 0.28 * v });
@@ -463,7 +468,7 @@ class SoundEngine {
 
   thud() {
     if (!this.prefs.sfxOn) return;
-    this.playClip("hit", 0.72);
+    this.playBuffer("hit", 0.65);
     this.noise(0.11, { type: "bandpass", f: 2400, vol: 0.16, q: 1.5 });
     this.wood(1100 + Math.random() * 600, 0.11, 0.11);
     this.tone(120, 0.11, { type: "sine", to: 60, vol: 0.14 });
@@ -666,7 +671,6 @@ class SoundEngine {
       bp.connect(g);
       g.connect(this.sfxBus);
 
-      // Little sparkle chime after the toot
       [76, 79, 84, 88].forEach((m, i) =>
         this.tone(mf(m), 0.2, { type: "triangle", vol: 0.11, delay: 0.18 + i * 0.05 }),
       );
@@ -679,6 +683,356 @@ class SoundEngine {
     if (!this.prefs.sfxOn) return;
     this.tone(380, 0.11, { type: "sine", to: 880, vol: 0.22, delay: 0 });
     this.tone(520, 0.12, { type: "sine", to: 1120, vol: 0.2, delay: 0.1 });
+  }
+
+  burp() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    try {
+      const t0 = ac.currentTime;
+      const osc = ac.createOscillator();
+      const lfo = ac.createOscillator();
+      const lfoG = ac.createGain();
+      const bp = ac.createBiquadFilter();
+      const g = ac.createGain();
+
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(98, t0);
+      osc.frequency.exponentialRampToValueAtTime(52, t0 + 0.52);
+
+      lfo.type = "sine";
+      lfo.frequency.value = 18;
+      lfoG.gain.value = 16;
+
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(420, t0);
+      bp.frequency.exponentialRampToValueAtTime(760, t0 + 0.16);
+      bp.frequency.exponentialRampToValueAtTime(260, t0 + 0.52);
+      bp.Q.value = 2.6;
+
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.exponentialRampToValueAtTime(0.45, t0 + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.32, t0 + 0.34);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.56);
+
+      lfo.connect(lfoG);
+      lfoG.connect(osc.frequency);
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(t0);
+      lfo.start(t0);
+      osc.stop(t0 + 0.58);
+      lfo.stop(t0 + 0.58);
+    } catch {
+      // ignore
+    }
+  }
+
+  duckQuack() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    [0, 0.19, 0.37].forEach((delay, idx) => {
+      try {
+        const t0 = ac.currentTime + delay;
+        const osc = ac.createOscillator();
+        const bp = ac.createBiquadFilter();
+        const g = ac.createGain();
+
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(260 + idx * 14, t0);
+        osc.frequency.linearRampToValueAtTime(220, t0 + 0.13);
+
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(920, t0);
+        bp.frequency.exponentialRampToValueAtTime(1650, t0 + 0.05);
+        bp.frequency.exponentialRampToValueAtTime(720, t0 + 0.13);
+        bp.Q.value = 3.2;
+
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.exponentialRampToValueAtTime(0.4, t0 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.15);
+
+        osc.connect(bp);
+        bp.connect(g);
+        g.connect(this.sfxBus!);
+        osc.start(t0);
+        osc.stop(t0 + 0.16);
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  mooCow() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    try {
+      const t0 = ac.currentTime;
+      const osc = ac.createOscillator();
+      const bp1 = ac.createBiquadFilter();
+      const bp2 = ac.createBiquadFilter();
+      const g = ac.createGain();
+
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(138, t0);
+      osc.frequency.linearRampToValueAtTime(178, t0 + 0.25);
+      osc.frequency.linearRampToValueAtTime(155, t0 + 0.62);
+      osc.frequency.linearRampToValueAtTime(118, t0 + 0.92);
+
+      bp1.type = "bandpass";
+      bp1.frequency.setValueAtTime(480, t0);
+      bp1.frequency.linearRampToValueAtTime(600, t0 + 0.35);
+      bp1.frequency.linearRampToValueAtTime(380, t0 + 0.92);
+      bp1.Q.value = 3.0;
+
+      bp2.type = "bandpass";
+      bp2.frequency.value = 1080;
+      bp2.Q.value = 4.0;
+
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.exponentialRampToValueAtTime(0.38, t0 + 0.12);
+      g.gain.setValueAtTime(0.34, t0 + 0.65);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.96);
+
+      osc.connect(bp1);
+      osc.connect(bp2);
+      bp1.connect(g);
+      bp2.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(t0);
+      osc.stop(t0 + 1.0);
+    } catch {
+      // ignore
+    }
+  }
+
+  squeakyToy() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    [0, 0.18].forEach((delay, idx) => {
+      try {
+        const t0 = ac.currentTime + delay;
+        const osc = ac.createOscillator();
+        const g = ac.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(1450 + idx * 140, t0);
+        osc.frequency.exponentialRampToValueAtTime(2450, t0 + 0.05);
+        osc.frequency.exponentialRampToValueAtTime(1180, t0 + 0.13);
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.exponentialRampToValueAtTime(0.26, t0 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.15);
+        osc.connect(g);
+        g.connect(this.sfxBus!);
+        osc.start(t0);
+        osc.stop(t0 + 0.16);
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  sadTrombone() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    const notes = [
+      { m: 58, t: 0.0, d: 0.34, sag: -0.6 },
+      { m: 57, t: 0.36, d: 0.34, sag: -0.6 },
+      { m: 56, t: 0.72, d: 0.34, sag: -0.6 },
+      { m: 55, t: 1.08, d: 0.85, sag: -1.8 },
+    ];
+    for (const n of notes) {
+      try {
+        const t0 = ac.currentTime + n.t;
+        const osc = ac.createOscillator();
+        const lp = ac.createBiquadFilter();
+        const g = ac.createGain();
+        const f0 = mf(n.m);
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(f0, t0);
+        osc.frequency.exponentialRampToValueAtTime(f0 * Math.pow(2, n.sag / 12), t0 + n.d);
+
+        lp.type = "lowpass";
+        lp.frequency.setValueAtTime(950, t0);
+        lp.frequency.exponentialRampToValueAtTime(420, t0 + n.d);
+
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.exponentialRampToValueAtTime(0.22, t0 + 0.03);
+        g.gain.setValueAtTime(0.18, t0 + n.d * 0.7);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + n.d);
+
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(this.sfxBus);
+        osc.start(t0);
+        osc.stop(t0 + n.d + 0.04);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  giggle() {
+    if (!this.prefs.sfxOn) return;
+    [520, 620, 560, 720, 860].forEach((f, i) => {
+      this.tone(f, 0.09, { type: "sine", to: f * 1.32, vol: 0.19, delay: i * 0.095 });
+    });
+  }
+
+  woohoo() {
+    if (!this.prefs.sfxOn) return;
+    this.tone(340, 0.2, { type: "triangle", to: 620, vol: 0.22, delay: 0 });
+    this.tone(520, 0.34, { type: "sine", to: 980, vol: 0.24, delay: 0.16 });
+    this.tone(680, 0.28, { type: "triangle", to: 1120, vol: 0.1, delay: 0.18 });
+  }
+
+  popPlop() {
+    if (!this.prefs.sfxOn) return;
+    this.tone(240, 0.09, { type: "sine", to: 760, vol: 0.32, attack: 0.004 });
+    this.noise(0.03, { type: "highpass", f: 2600, vol: 0.15 });
+  }
+
+  laserZap() {
+    if (!this.prefs.sfxOn) return;
+    this.tone(1380, 0.22, { type: "sawtooth", to: 185, vol: 0.13, attack: 0.005 });
+    this.tone(1520, 0.18, { type: "sine", to: 260, vol: 0.18, attack: 0.004 });
+  }
+
+  cartoonSlip() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    try {
+      const t0 = ac.currentTime;
+      const osc = ac.createOscillator();
+      const g = ac.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(520, t0);
+      osc.frequency.exponentialRampToValueAtTime(1420, t0 + 0.12);
+      osc.frequency.exponentialRampToValueAtTime(260, t0 + 0.48);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.exponentialRampToValueAtTime(0.28, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.5);
+      osc.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(t0);
+      osc.stop(t0 + 0.52);
+    } catch {
+      // ignore
+    }
+  }
+
+  frogRibbit() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    [0, 0.22].forEach((delay) => {
+      try {
+        const t0 = ac.currentTime + delay;
+        const osc = ac.createOscillator();
+        const lfo = ac.createOscillator();
+        const lfoG = ac.createGain();
+        const bp = ac.createBiquadFilter();
+        const g = ac.createGain();
+
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(210, t0);
+        osc.frequency.exponentialRampToValueAtTime(440, t0 + 0.07);
+        osc.frequency.exponentialRampToValueAtTime(175, t0 + 0.16);
+
+        lfo.frequency.value = 32;
+        lfoG.gain.value = 28;
+        bp.type = "bandpass";
+        bp.frequency.value = 680;
+        bp.Q.value = 2.6;
+
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.exponentialRampToValueAtTime(0.32, t0 + 0.018);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.17);
+
+        lfo.connect(lfoG);
+        lfoG.connect(osc.frequency);
+        osc.connect(bp);
+        bp.connect(g);
+        g.connect(this.sfxBus!);
+        osc.start(t0);
+        lfo.start(t0);
+        osc.stop(t0 + 0.19);
+        lfo.stop(t0 + 0.19);
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  baDumTss() {
+    if (!this.prefs.sfxOn) return;
+    this.tone(185, 0.14, { type: "triangle", to: 90, vol: 0.34, delay: 0, attack: 0.004 });
+    this.tone(140, 0.18, { type: "triangle", to: 65, vol: 0.36, delay: 0.17, attack: 0.004 });
+    this.noise(0.06, { type: "highpass", f: 1800, vol: 0.16, delay: 0.17 });
+    this.noise(0.38, { type: "highpass", f: 4200, vol: 0.22, delay: 0.34 });
+  }
+
+  playThrowFlair(power: number, spin: number) {
+    if (!this.prefs.sfxOn) return;
+    if (power >= 10.2) {
+      this.slideWhistleUp();
+    } else if (Math.abs(spin) >= 0.45) {
+      this.laserZap();
+    } else if (power <= 5.5) {
+      if (Math.random() < 0.5) this.squeakyToy();
+      else this.frogRibbit();
+    }
+  }
+
+  playPinBonus(kidsMode: boolean) {
+    if (!this.prefs.sfxOn || Math.random() > 0.36) return;
+    const pool = kidsMode
+      ? [() => this.giggle(), () => this.squeakyToy(), () => this.popPlop(), () => this.duckQuack(), () => this.mooCow()]
+      : [() => this.popPlop(), () => this.squeakyToy(), () => this.duckQuack(), () => this.mooCow(), () => this.frogRibbit()];
+    pool[Math.floor(Math.random() * pool.length)]();
+  }
+
+  playBumperBounce() {
+    if (!this.prefs.sfxOn) return;
+    const r = Math.random();
+    if (r < 0.65) this.boing();
+    else if (r < 0.85) this.squeakyToy();
+    else this.popPlop();
+  }
+
+  playRollOutcomeFlair(kind: string, knocked: number, leftSplit: boolean, kidsMode: boolean) {
+    if (!this.prefs.sfxOn) return;
+    if (leftSplit) {
+      if (Math.random() < 0.5) this.baDumTss();
+      else this.honk();
+      return;
+    }
+    if (kind === "spare" || kind === "split_spare") {
+      window.setTimeout(() => this.woohoo(), 320);
+      return;
+    }
+    if (kind === "normal" && knocked >= 7) {
+      if (kidsMode && Math.random() < 0.5) this.giggle();
+      else this.woohoo();
+      return;
+    }
+    if (kind === "normal" && knocked >= 1 && knocked <= 3) {
+      const lowPool = [
+        () => this.baDumTss(),
+        () => this.duckQuack(),
+        () => this.frogRibbit(),
+        () => this.burp(),
+        () => this.honk(),
+        () => this.squeakyToy(),
+      ];
+      lowPool[Math.floor(Math.random() * lowPool.length)]();
+    }
   }
 
   taDa() {
@@ -695,35 +1049,123 @@ class SoundEngine {
   gutter() {
     this.noise(0.35, { type: "lowpass", f: 400, to: 120, vol: 0.35 });
     this.tone(140, 0.3, { type: "square", to: 70, vol: 0.06 });
-    this.slideWhistleDown();
-    if (Math.random() < 0.45) {
-      window.setTimeout(() => this.fartPffft(), 420);
-    }
+    if (Math.random() < 0.5) this.slideWhistleDown();
+    else this.cartoonSlip();
+    const r = Math.random();
+    if (r < 0.16) window.setTimeout(() => this.fartPffft(), 380);
+    else if (r < 0.28) window.setTimeout(() => this.duckQuack(), 380);
+    else if (r < 0.4) window.setTimeout(() => this.burp(), 380);
+    else if (r < 0.5) window.setTimeout(() => this.honk(), 380);
+    else if (r < 0.6) window.setTimeout(() => this.frogRibbit(), 380);
+    else if (r < 0.7) window.setTimeout(() => this.mooCow(), 380);
   }
 
   sad() {
-    [64, 63, 62, 61].forEach((m, i) =>
-      this.tone(mf(m - 12), i === 3 ? 0.75 : 0.3, { type: "sawtooth", vol: 0.055, delay: i * 0.28 }),
-    );
+    if (Math.random() < 0.65) this.sadTrombone();
+    else this.baDumTss();
+  }
+
+  crowdCheer() {
+    if (!this.prefs.sfxOn) return;
+    const ac = this.ensureContext();
+    if (!ac || !this.sfxBus) return;
+    const layers = [
+      { f0: 560, f1: 1580, q: 1.4, vol: 0.2 },
+      { f0: 1050, f1: 2350, q: 1.8, vol: 0.14 },
+    ];
+    for (const l of layers) {
+      try {
+        const t0 = ac.currentTime;
+        const s = ac.createBufferSource();
+        s.buffer = this.getNoise();
+        s.loop = true;
+        const bp = ac.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.Q.value = l.q;
+        bp.frequency.setValueAtTime(l.f0, t0);
+        bp.frequency.exponentialRampToValueAtTime(l.f1, t0 + 0.45);
+        bp.frequency.exponentialRampToValueAtTime(l.f0 * 1.25, t0 + 1.5);
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.exponentialRampToValueAtTime(l.vol, t0 + 0.22);
+        g.gain.setValueAtTime(l.vol * 0.85, t0 + 0.82);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.58);
+        s.connect(bp);
+        bp.connect(g);
+        g.connect(this.sfxBus);
+        s.start(t0);
+        s.stop(t0 + 1.62);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  balloonPops() {
+    if (!this.prefs.sfxOn) return;
+    [0.14, 0.34, 0.56].forEach((delay, idx) => {
+      this.tone(580 + idx * 65, 0.08, { type: "sine", to: 120, vol: 0.28, delay, attack: 0.002 });
+      this.noise(0.045, { type: "highpass", f: 2200, vol: 0.18, delay });
+    });
   }
 
   spare() {
-    this.cowbell(0.34, 0.3, 0);
-    this.cowbell(0.38, 1.2, 0.16);
+    this.cowbell(0.32, 0.3, 0);
+    this.cowbell(0.36, 1.1, 0.16);
     this.partyHorn();
     [67, 72, 76, 79].forEach((m, i) =>
-      this.tone(mf(m), 0.3, { type: "triangle", vol: 0.14, delay: i * 0.08 }),
+      this.tone(mf(m), 0.28, { type: "triangle", vol: 0.13, delay: i * 0.08 }),
     );
   }
 
-  strike() {
-    [0, 0.13, 0.26, 0.39].forEach((d) => this.cowbell(0.34, 0.35, d));
-    this.cowbell(0.42, 2.0, 0.55);
-    this.cowbell(0.25, 2.0, 0.55, 1.5);
-    window.setTimeout(() => this.partyHorn(), 220);
-    [60, 64, 67, 72, 76, 79, 84].forEach((m, i) => {
-      this.tone(mf(m), 0.35, { type: "square", vol: 0.05, delay: i * 0.065 });
-      this.tone(mf(m), 0.4, { type: "triangle", vol: 0.12, delay: i * 0.065 });
+  strike(streak = 1) {
+    const shift = Math.min(4, Math.max(0, (streak - 1) * 2));
+    // Crowd cheer + balloon pops + festive cowbell cascade
+    this.crowdCheer();
+    this.balloonPops();
+    [0, 0.11, 0.22, 0.33].forEach((d) => this.cowbell(0.32, 0.3, d));
+    this.cowbell(0.42, 1.9, 0.46);
+    window.setTimeout(() => this.partyHorn(), 280);
+
+    // Triumphant brassy fanfare chord swell (distinct from spare!)
+    const ac = this.ac;
+    if (ac && this.sfxBus && this.prefs.sfxOn) {
+      const fanfare = [
+        { m: 60 + shift, t: 0.0, d: 0.16 },
+        { m: 64 + shift, t: 0.11, d: 0.16 },
+        { m: 67 + shift, t: 0.22, d: 0.18 },
+        { m: 72 + shift, t: 0.36, d: 0.95 },
+        { m: 76 + shift, t: 0.36, d: 0.95 },
+        { m: 79 + shift, t: 0.36, d: 0.95 },
+      ];
+      for (const n of fanfare) {
+        try {
+          const t0 = ac.currentTime + n.t;
+          const osc = ac.createOscillator();
+          const lp = ac.createBiquadFilter();
+          const g = ac.createGain();
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(mf(n.m), t0);
+          lp.type = "lowpass";
+          lp.frequency.setValueAtTime(2200, t0);
+          lp.frequency.exponentialRampToValueAtTime(900, t0 + n.d);
+          g.gain.setValueAtTime(0.001, t0);
+          g.gain.exponentialRampToValueAtTime(0.11, t0 + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + n.d);
+          osc.connect(lp);
+          lp.connect(g);
+          g.connect(this.sfxBus);
+          osc.start(t0);
+          osc.stop(t0 + n.d + 0.05);
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // Cascading sparkling glockenspiel chimes
+    [76, 79, 83, 84, 88].forEach((m, i) => {
+      this.tone(mf(m + shift), 0.42, { type: "sine", vol: 0.13, delay: 0.38 + i * 0.075 });
     });
   }
 

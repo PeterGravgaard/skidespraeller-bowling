@@ -65,9 +65,15 @@ function loadKidsMode(): boolean {
 const SPECTATOR_REACTIONS = [
   { emoji: "🔔", text: "Koklokke!" },
   { emoji: "💨", text: "Prut!" },
-  { emoji: "📯", text: "Truthorn!" },
-  { emoji: "🤡", text: "Dyt-dyt!" },
+  { emoji: "🤢", text: "Bøvs!" },
+  { emoji: "🦆", text: "Rap-rap!" },
+  { emoji: "🐮", text: "Muh!" },
+  { emoji: "🎺", text: "Wah-wah!" },
+  { emoji: "🧸", text: "Piv!" },
+  { emoji: "📯", text: "Trut!" },
+  { emoji: "🤡", text: "Dyt!" },
   { emoji: "🐰", text: "Boing!" },
+  { emoji: "😂", text: "Grin!" },
   { emoji: "🤪", text: "Skidespræller!" },
 ];
 
@@ -75,6 +81,13 @@ const QUICK_ROSTER: PlayerConfig[] = [
   { id: "bo", name: "Bo", avatar: "bo", color: "#3aa0ff", isAi: false },
   { id: "vanessa", name: "Vanessa", avatar: "vanessa", color: "#ff5fa8", isAi: false },
 ];
+
+function voiceForPlayer(avatar: AvatarId | undefined): "bo" | "vanessa" | "auto" {
+  // Always hear optagelse #4 (Vanessa) on Vanessa/bunny/unicorn, and mix it in ~40% on Bo so both voices shine!
+  if (avatar === "vanessa" || avatar === "bunny" || avatar === "unicorn") return "vanessa";
+  if (avatar === "bo") return Math.random() < 0.4 ? "vanessa" : "bo";
+  return "auto";
+}
 
 function idleBall(x: number): BallSnap {
   return { x, z: 0, rot: 0, gut: false, gone: false };
@@ -107,6 +120,7 @@ interface GameEngineRef {
   replayTime: number;
   replayEventIdx: number;
   saidSkide: boolean;
+  bonusSoundPlayed: boolean;
   sweepTimer: number;
   sweepDelay: number;
   banner: BannerState | null;
@@ -165,6 +179,7 @@ export default function App() {
     replayTime: 0,
     replayEventIdx: 0,
     saidSkide: false,
+    bonusSoundPlayed: false,
     sweepTimer: 0,
     sweepDelay: 1.0,
     banner: null,
@@ -277,15 +292,14 @@ export default function App() {
     g.replayTime = 0;
     g.replayEventIdx = 0;
     g.saidSkide = false;
+    g.bonusSoundPlayed = false;
     g.phase = "replay";
     g.drag = null;
     g.showHint = false;
     g.streakBannerShown = false;
     rendererRef.current?.triggerThrowLean();
     soundEngine.whoosh(replay.input.power / 11);
-    if (replay.input.power >= 10.4) {
-      soundEngine.slideWhistleUp();
-    }
+    soundEngine.playThrowFlair(replay.input.power, replay.input.spin);
     soundEngine.rumbleStart();
 
     // Store banter/streak preview for end of roll
@@ -310,7 +324,7 @@ export default function App() {
     // Trigger voice if any pin fell and it wasn't triggered yet
     if (replay.knocked > 0 && !g.saidSkide) {
       g.saidSkide = true;
-      soundEngine.playSkide();
+      soundEngine.playSkide(voiceForPlayer(g.players[replay.playerIndex]?.avatar));
     }
 
     const pName = info?.playerName ?? g.players[replay.playerIndex]?.name ?? "Spiller";
@@ -332,17 +346,28 @@ export default function App() {
     setBanner(bn.title, bn.subtitle, bigCelebration ? 2.1 : 1.55);
 
     if (replay.resultKind === "strike") {
-      soundEngine.strike();
-      rendererRef.current?.spawnStrikeBurst();
-      rendererRef.current?.triggerBunnyJump(2.2);
-      rendererRef.current?.addShake(0.55);
+      soundEngine.strike(streak);
+      if (g.kidsMode) window.setTimeout(() => soundEngine.giggle(), 480);
+      rendererRef.current?.spawnStrikeCelebration(streak);
+      rendererRef.current?.addShake(0.6);
     } else if (replay.resultKind === "split_spare" || replay.resultKind === "spare") {
       soundEngine.spare();
-      rendererRef.current?.spawnStrikeBurst();
-      rendererRef.current?.triggerBunnyJump(1.7);
+      if (g.kidsMode) window.setTimeout(() => soundEngine.giggle(), 360);
+      rendererRef.current?.spawnSpareBurst();
+      rendererRef.current?.triggerBunnyJump(1.6);
       rendererRef.current?.addShake(0.3);
     } else if (replay.resultKind === "gutter" || replay.resultKind === "miss") {
       soundEngine.sad();
+    } else {
+      soundEngine.playRollOutcomeFlair(
+        replay.resultKind,
+        replay.knocked,
+        replay.leftSplit,
+        g.kidsMode,
+      );
+    }
+    if (replay.resultKind === "spare" || replay.resultKind === "split_spare") {
+      soundEngine.playRollOutcomeFlair(replay.resultKind, replay.knocked, false, g.kidsMode);
     }
 
     // Banter comic bubble
@@ -530,12 +555,18 @@ export default function App() {
       onReaction: (reaction: ReactionMessage) => {
         if (reaction.emoji === "🔔") soundEngine.playBell(0.32);
         else if (reaction.emoji === "💨") soundEngine.fartPffft();
+        else if (reaction.emoji === "🤢") soundEngine.burp();
+        else if (reaction.emoji === "🦆") soundEngine.duckQuack();
+        else if (reaction.emoji === "🐮") soundEngine.mooCow();
+        else if (reaction.emoji === "🎺") soundEngine.sadTrombone();
+        else if (reaction.emoji === "🧸") soundEngine.squeakyToy();
         else if (reaction.emoji === "📯") soundEngine.partyHorn();
         else if (reaction.emoji === "🤡") soundEngine.honk();
+        else if (reaction.emoji === "😂") soundEngine.giggle();
         else if (reaction.emoji === "🐰") {
           soundEngine.boing();
           rendererRef.current?.triggerBunnyJump(1.4);
-        } else if (reaction.emoji === "🤪") soundEngine.playSkide();
+        } else if (reaction.emoji === "🤪") soundEngine.playSkide("auto");
         showReaction(
           reaction.avatar,
           reaction.color,
@@ -582,7 +613,7 @@ export default function App() {
 
     const loop = (now: number) => {
       if (dead) return;
-      const dt = Math.min(0.05, (now - last) / 1000);
+      const dt = Math.min(0.033, (now - last) / 1000);
       last = now;
 
       const g = gRef.current;
@@ -649,7 +680,10 @@ export default function App() {
             soundEngine.playBell(0.3);
             if (!g.saidSkide) {
               g.saidSkide = true;
-              soundEngine.playSkide();
+              soundEngine.playSkide(voiceForPlayer(g.players[rp.playerIndex]?.avatar));
+            } else if (!g.bonusSoundPlayed) {
+              g.bonusSoundPlayed = true;
+              soundEngine.playPinBonus(g.kidsMode);
             }
           } else if (ev.kind === "thud") {
             soundEngine.thud();
@@ -657,7 +691,7 @@ export default function App() {
           } else if (ev.kind === "gutter") {
             soundEngine.gutter();
           } else if (ev.kind === "boing") {
-            soundEngine.boing();
+            soundEngine.playBumperBounce();
             renderer.spawnRainbowBoing(ev.x, ev.z);
             renderer.triggerBumperFlash(ev.x < 0 ? -1 : 1);
             renderer.triggerBunnyJump(0.9);
@@ -923,10 +957,20 @@ export default function App() {
 
   const handlePlayFunny = (sound: FunnySoundId) => {
     soundEngine.unlock();
-    if (sound === "fart") soundEngine.fartPffft();
+    if (sound === "vanessa") soundEngine.playSkide("vanessa");
+    else if (sound === "bo") soundEngine.playSkide("bo");
+    else if (sound === "fart") soundEngine.fartPffft();
+    else if (sound === "burp") soundEngine.burp();
+    else if (sound === "duck") soundEngine.duckQuack();
+    else if (sound === "moo") soundEngine.mooCow();
+    else if (sound === "trombone") soundEngine.sadTrombone();
+    else if (sound === "squeak") soundEngine.squeakyToy();
     else if (sound === "horn") soundEngine.partyHorn();
     else if (sound === "honk") soundEngine.honk();
-    else if (sound === "boing") {
+    else if (sound === "giggle") {
+      soundEngine.giggle();
+      rendererRef.current?.triggerBunnyJump(1.1);
+    } else if (sound === "boing") {
       soundEngine.boing();
       rendererRef.current?.triggerBunnyJump(1.2);
     }

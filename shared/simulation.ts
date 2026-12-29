@@ -11,7 +11,9 @@ import {
 } from "./types.js";
 
 export const LANE_HW = 0.68;
-export const GUT_HW = 0.83;
+export const GUT_HW = 0.96;
+export const GUT_CENTER = (LANE_HW + GUT_HW) / 2;
+export const GUT_R = (GUT_HW - LANE_HW) / 2;
 export const PIN_Z = 11;
 export const DECK_END = PIN_Z + 1.25;
 export const BALL_R = 0.13;
@@ -300,14 +302,15 @@ export function simulateThrow(
         events.push({ t: round3(t), kind: "gutter", power: 1, x: round3(b.x), z: round3(b.z) });
       }
       if (b.gut) {
-        b.x = Math.sign(b.x) * (LANE_HW + 0.075);
-        b.vx = 0;
+        const targetX = Math.sign(b.x || 1) * GUT_CENTER;
+        b.x += (targetX - b.x) * Math.min(1, 20 * FIXED_DT);
+        b.vx *= 0.85;
       } else if (Math.abs(b.x) > GUT_HW - BALL_R) {
         b.x = Math.sign(b.x) * (GUT_HW - BALL_R);
         b.vx *= -0.25;
       }
 
-      if (b.z > DECK_END + 0.45 || (sp < 0.35 && b.z > 1)) {
+      if (b.z > DECK_END + 0.35 || (sp < 0.35 && b.z > 1)) {
         b.gone = true;
       }
 

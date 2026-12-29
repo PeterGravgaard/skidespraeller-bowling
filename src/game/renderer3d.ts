@@ -3,7 +3,9 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import {
   BALL_R,
   DECK_END,
+  GUT_CENTER,
   GUT_HW,
+  GUT_R,
   LANE_HW,
   OIL_END_Z,
   PIN_H,
@@ -53,6 +55,7 @@ export interface RenderInputState {
 }
 
 interface Spark3D {
+  active: boolean;
   mesh: THREE.Mesh;
   vx: number;
   vy: number;
@@ -72,9 +75,35 @@ interface Confetti {
   h: number;
   c: string;
   life: number;
+  shape: "rect" | "star";
+}
+
+interface RisingBalloon {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  color: string;
+  swayPhase: number;
+  swayAmp: number;
+  life: number;
 }
 
 const CONF_COL = ["#ff4f7a", "#ffd23f", "#4fc3ff", "#7cff6b", "#ff9a3f", "#c27bff", "#ffffff"];
+const BALLOON_COL = ["#ff3f7f", "#ffd43b", "#39b8ff", "#52f088", "#c26eff", "#ff8e30", "#ff6ac1"];
+
+function drawStar2D(c: CanvasRenderingContext2D, r: number) {
+  c.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rad = i % 2 === 0 ? r : r * 0.45;
+    const a = (i * Math.PI) / 5 - Math.PI / 2;
+    if (i === 0) c.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    else c.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+  }
+  c.closePath();
+  c.fill();
+}
 
 function roundRect2D(
   c: CanvasRenderingContext2D,
@@ -193,8 +222,8 @@ function makeLaneTextures(anisotropy: number): {
   map: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
 } {
-  const W = 1024;
-  const H = 2048;
+  const W = 512;
+  const H = 1024;
   // Color map
   const colCv = document.createElement("canvas");
   colCv.width = W;
@@ -319,9 +348,9 @@ function makeLaneTextures(anisotropy: number): {
   // Crisp glowing red foul line
   const foulY = yFromZ(0);
   c.fillStyle = "#1a0406";
-  c.fillRect(0, foulY - 8, W, 16);
-  c.fillStyle = "#ff2b3a";
   c.fillRect(0, foulY - 5, W, 10);
+  c.fillStyle = "#ff2b3a";
+  c.fillRect(0, foulY - 3, W, 6);
 
   const map = new THREE.CanvasTexture(colCv);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -334,8 +363,8 @@ function makeLaneTextures(anisotropy: number): {
 }
 
 function makePinTexture(anisotropy: number): THREE.CanvasTexture {
-  const W = 512;
-  const H = 512;
+  const W = 256;
+  const H = 256;
   const cv = document.createElement("canvas");
   cv.width = W;
   cv.height = H;
@@ -373,8 +402,8 @@ function makePinTexture(anisotropy: number): THREE.CanvasTexture {
 }
 
 function makeFlamingBallTexture(anisotropy: number): THREE.CanvasTexture {
-  const W = 1024;
-  const H = 512;
+  const W = 512;
+  const H = 256;
   const cv = document.createElement("canvas");
   cv.width = W;
   cv.height = H;
@@ -569,6 +598,21 @@ function makeSideWallNeon(kind: "heart" | "beer"): THREE.CanvasTexture {
   return tex;
 }
 
+function makeShadowTexture(): THREE.CanvasTexture {
+  const cv = document.createElement("canvas");
+  cv.width = 64;
+  cv.height = 64;
+  const c = cv.getContext("2d")!;
+  const g = c.createRadialGradient(32, 32, 4, 32, 32, 30);
+  g.addColorStop(0, "rgba(18,7,2,0.52)");
+  g.addColorStop(0.55, "rgba(18,7,2,0.22)");
+  g.addColorStop(1, "rgba(18,7,2,0)");
+  c.fillStyle = g;
+  c.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(cv);
+  return tex;
+}
+
 function makePinGeometry(): THREE.LatheGeometry {
   // Authentic 10-pin bowling profile (Y from 0 to PIN_H = 0.86)
   const pts: [number, number][] = [
@@ -592,7 +636,7 @@ function makePinGeometry(): THREE.LatheGeometry {
     [0.0, 0.86],
   ];
   const vectors = pts.map(([r, y]) => new THREE.Vector2(r, y));
-  return new THREE.LatheGeometry(vectors, 28);
+  return new THREE.LatheGeometry(vectors, 18);
 }
 
 function makeBumperTexture(): THREE.CanvasTexture {
@@ -620,49 +664,46 @@ function makeBunnyMesh(coatColor: string, innerEarColor: string): {
   earR: THREE.Group;
 } {
   const group = new THREE.Group();
-  const coat = new THREE.MeshPhysicalMaterial({
+  const coat = new THREE.MeshStandardMaterial({
     color: coatColor,
-    roughness: 0.48,
-    metalness: 0.02,
-    clearcoat: 0.18,
+    roughness: 0.46,
+    metalness: 0.04,
   });
   const pink = new THREE.MeshStandardMaterial({ color: innerEarColor, roughness: 0.55 });
   const eyeMat = new THREE.MeshStandardMaterial({ color: "#151114", roughness: 0.1, metalness: 0.2 });
   const whiteMat = new THREE.MeshStandardMaterial({ color: "#fffdf9", roughness: 0.7 });
 
   // Plump body
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.145, 16, 14), coat);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), coat);
   body.scale.set(0.95, 1.12, 0.92);
   body.position.set(0, 0.155, 0);
-  body.castShadow = true;
   group.add(body);
 
   // Cute fluffy tail
-  const tail = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 10), whiteMat);
+  const tail = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), whiteMat);
   tail.position.set(0, 0.11, -0.135);
   group.add(tail);
 
   // Little feet paws
   for (const s of [-1, 1]) {
-    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 10), whiteMat);
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), whiteMat);
     paw.scale.set(0.9, 0.65, 1.35);
     paw.position.set(s * 0.072, 0.03, 0.08);
     group.add(paw);
   }
 
   // Round head
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.118, 16, 14), coat);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.118, 12, 10), coat);
   head.position.set(0, 0.34, 0.02);
-  head.castShadow = true;
   group.add(head);
 
   // Glossy black eyes + tiny pink nose
   for (const s of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.017, 8, 8), eyeMat);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.017, 6, 6), eyeMat);
     eye.position.set(s * 0.044, 0.355, 0.125);
     group.add(eye);
   }
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 8), pink);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.016, 6, 6), pink);
   nose.scale.set(1.2, 0.85, 0.9);
   nose.position.set(0, 0.325, 0.136);
   group.add(nose);
@@ -671,11 +712,10 @@ function makeBunnyMesh(coatColor: string, innerEarColor: string): {
   const makeEar = (side: number) => {
     const ear = new THREE.Group();
     ear.position.set(side * 0.052, 0.43, 0.01);
-    const outer = new THREE.Mesh(new THREE.CapsuleGeometry(0.029, 0.155, 6, 10), coat);
+    const outer = new THREE.Mesh(new THREE.CapsuleGeometry(0.029, 0.155, 4, 8), coat);
     outer.position.set(0, 0.095, 0);
-    outer.castShadow = true;
     ear.add(outer);
-    const inner = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.115, 4, 8), pink);
+    const inner = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.115, 3, 6), pink);
     inner.position.set(0, 0.095, 0.017);
     ear.add(inner);
     ear.rotation.z = -side * 0.16;
@@ -691,16 +731,16 @@ function makeBunnyMesh(coatColor: string, innerEarColor: string): {
 
 function makePinBunnyEars(coatColor: string, innerColor: string): THREE.Group {
   const g = new THREE.Group();
-  const coat = new THREE.MeshPhysicalMaterial({ color: coatColor, roughness: 0.35, clearcoat: 0.4 });
+  const coat = new THREE.MeshStandardMaterial({ color: coatColor, roughness: 0.32, metalness: 0.05 });
   const pink = new THREE.MeshStandardMaterial({ color: innerColor, roughness: 0.45 });
   for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.11, 5, 8), coat);
-    ear.position.set(side * 0.028, 0.885, 0);
-    ear.rotation.z = -side * 0.22;
+    const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.02, 0.13, 4, 6), coat);
+    ear.position.set(side * 0.03, 0.9, 0);
+    ear.rotation.z = -side * 0.24;
     g.add(ear);
-    const inner = new THREE.Mesh(new THREE.CapsuleGeometry(0.01, 0.08, 4, 6), pink);
-    inner.position.set(side * 0.028, 0.885, 0.012);
-    inner.rotation.z = -side * 0.22;
+    const inner = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.09, 3, 5), pink);
+    inner.position.set(side * 0.03, 0.9, 0.014);
+    inner.rotation.z = -side * 0.24;
     g.add(inner);
   }
   return g;
@@ -733,16 +773,20 @@ export class BowlingRenderer3D {
 
   // Dynamic 3D objects
   private ballMesh: THREE.Mesh;
+  private ballShadow: THREE.Mesh;
   private ballGlowRing: THREE.Mesh;
   private ballGlowMat: THREE.MeshBasicMaterial;
   private pinMeshes: THREE.Mesh[] = [];
+  private pinShadows: THREE.Mesh[] = [];
   private pinEars: THREE.Group[] = [];
   private railLedMats: THREE.MeshStandardMaterial[] = [];
   private aimMarkers: THREE.Mesh[] = [];
   private sweeperGroup: THREE.Group;
   private sparkGroup: THREE.Group;
   private sparks: Spark3D[] = [];
+  private sparkMats: THREE.MeshBasicMaterial[] = [];
   private sparkGeo: THREE.SphereGeometry;
+  private sparkCursor = 0;
 
   // Kids mode 3D props
   private kidsGroup: THREE.Group;
@@ -750,6 +794,14 @@ export class BowlingRenderer3D {
   private balloons: { group: THREE.Group; baseY: number; phase: number }[] = [];
   private bumperMeshes: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; flash: number }[] = [];
   private bunnyCelebrateTimer = 0;
+  private strikePartyTimer = 0;
+  private deckSpot: THREE.SpotLight;
+
+  // HUD skip flag & zero-GC reusable math temporaries
+  private hudWasActive = true;
+  private targetPos = new THREE.Vector3();
+  private targetLook = new THREE.Vector3();
+  private pinLookup: (PinSnap | undefined)[] = new Array(10);
 
   // Overhead jumbo screen
   private screenCanvas: HTMLCanvasElement;
@@ -761,8 +813,9 @@ export class BowlingRenderer3D {
   private boImg: HTMLImageElement;
   private vanessaImg: HTMLImageElement;
 
-  // 2D confetti
+  // 2D confetti & rising balloons
   private confetti: Confetti[] = [];
+  private risingBalloons: RisingBalloon[] = [];
 
   // Raycaster helper for 1:1 finger tracking
   private raycaster = new THREE.Raycaster();
@@ -792,20 +845,22 @@ export class BowlingRenderer3D {
       powerPreference: "high-performance",
     });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.94;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMappingExposure = 0.96;
+    // Fast contact shadows instead of expensive multi-pass shadow maps!
+    this.renderer.shadowMap.enabled = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color("#0e0603");
     this.scene.fog = new THREE.Fog("#120703", 12, 26);
 
-    // Subtle procedural studio environment for rich lacquer reflections on pins & flaming ball
+    // Bake lightweight reflections once, then immediately dispose temp environment scene
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envTex = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    const envTex = this.pmrem.fromScene(roomEnv, 0.04).texture;
+    roomEnv.dispose();
     this.scene.environment = envTex;
     this.scene.environmentIntensity = 0.45;
 
@@ -813,48 +868,42 @@ export class BowlingRenderer3D {
     this.camera.position.copy(this.baseCamPos);
     this.camera.lookAt(this.baseLook);
 
-    // Moody cozy pub lighting — strong warm spotlight on pins, rich shadows on sides!
-    const hemi = new THREE.HemisphereLight("#ffcf99", "#1d0c05", 0.36);
+    // Moody cozy pub lighting (zero shadow-map cost!)
+    const hemi = new THREE.HemisphereLight("#ffcf99", "#1d0c05", 0.38);
     this.scene.add(hemi);
 
     const keyDir = new THREE.DirectionalLight("#ffe7c2", 0.95);
     keyDir.position.set(1.5, 5.2, 2.5);
-    keyDir.castShadow = true;
-    keyDir.shadow.mapSize.set(1024, 1024);
-    keyDir.shadow.camera.near = 0.5;
-    keyDir.shadow.camera.far = 22;
-    keyDir.shadow.camera.left = -2.2;
-    keyDir.shadow.camera.right = 2.2;
-    keyDir.shadow.camera.top = 14;
-    keyDir.shadow.camera.bottom = -4;
-    keyDir.shadow.bias = -0.0005;
     this.scene.add(keyDir);
 
-    // Strong warm spotlight illuminating the 10 white pins
     const deckSpot = new THREE.SpotLight("#ffe7bc", 26, 14, Math.PI * 0.27, 0.52, 1.35);
     deckSpot.position.set(0, 3.4, -10.4);
     deckSpot.target.position.set(0, 0, -PIN_Z - 0.3);
-    deckSpot.castShadow = true;
-    deckSpot.shadow.mapSize.set(512, 512);
     this.scene.add(deckSpot);
     this.scene.add(deckSpot.target);
+    this.deckSpot = deckSpot;
 
-    // Subtle dramatic ball spotlight near approach
     const ballSpot = new THREE.SpotLight("#ffd9a0", 8, 7, Math.PI * 0.32, 0.65, 1.3);
     ballSpot.position.set(0, 2.5, 1.4);
     ballSpot.target.position.set(0, 0, -0.5);
     this.scene.add(ballSpot);
     this.scene.add(ballSpot.target);
 
-    // Pink neon accent from left pub wall
     const pinkLight = new THREE.PointLight("#ff3fa0", 6.5, 12, 1.6);
     pinkLight.position.set(-2.2, 2.0, -5.8);
     this.scene.add(pinkLight);
 
-    // Amber neon accent from right pub wall
     const amberLight = new THREE.PointLight("#ffb627", 7.2, 12, 1.6);
     amberLight.position.set(2.2, 2.0, -6.8);
     this.scene.add(amberLight);
+
+    const shadowTex = makeShadowTexture();
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+    });
+    const shadowDiscGeo = new THREE.PlaneGeometry(1, 1);
 
     // --- Main polished maple lane ---
     const laneLen = DECK_END - -3.5;
@@ -872,32 +921,50 @@ export class BowlingRenderer3D {
     laneMesh.receiveShadow = true;
     this.scene.add(laneMesh);
 
-    // --- Recessed metallic gutters & LED player-colored side rails ---
+    // --- True Concave Recessed Metallic Gutters & LED player-colored side rails ---
     const gutterLen = laneLen + 0.3;
-    const gutterGeo = new THREE.CylinderGeometry(0.085, 0.085, gutterLen, 16, 1, true, 0, Math.PI);
+    const gutterGeo = new THREE.CylinderGeometry(
+      GUT_R,
+      GUT_R,
+      gutterLen,
+      14,
+      1,
+      true,
+      -Math.PI / 2,
+      Math.PI,
+    );
     const gutterMat = new THREE.MeshStandardMaterial({
       color: "#1b1412",
-      roughness: 0.38,
-      metalness: 0.65,
+      roughness: 0.42,
+      metalness: 0.58,
       side: THREE.DoubleSide,
     });
+    const laneTrimMat = new THREE.MeshStandardMaterial({
+      color: "#221007",
+      roughness: 0.5,
+      metalness: 0.2,
+    });
     for (const side of [-1, 1]) {
+      // Dark concave U-trough curving downward from y = 0 to y = -GUT_R
       const gutter = new THREE.Mesh(gutterGeo, gutterMat);
-      gutter.rotation.z = Math.PI / 2;
-      gutter.rotation.y = Math.PI / 2;
-      gutter.position.set(side * (LANE_HW + 0.082), -0.012, -((DECK_END + -3.5) / 2));
+      gutter.rotation.x = Math.PI / 2;
+      gutter.position.set(side * GUT_CENTER, 0, -((DECK_END + -3.5) / 2));
       this.scene.add(gutter);
 
-      // Divider cap strip
-      const capGeo = new THREE.BoxGeometry(0.14, 0.075, gutterLen);
+      // Solid inner trim along the maple lane edge
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.04, laneLen), laneTrimMat);
+      trim.position.set(side * LANE_HW, -0.02, -((DECK_END + -3.5) / 2));
+      this.scene.add(trim);
+
+      // Divider cap strip outside the gutter
+      const capGeo = new THREE.BoxGeometry(0.14, 0.08, gutterLen);
       const capMat = new THREE.MeshStandardMaterial({
         color: "#2a160c",
         roughness: 0.3,
         metalness: 0.3,
       });
       const cap = new THREE.Mesh(capGeo, capMat);
-      cap.position.set(side * (GUT_HW + 0.085), 0.012, -((DECK_END + -3.5) / 2));
-      cap.receiveShadow = true;
+      cap.position.set(side * (GUT_HW + 0.08), 0.016, -((DECK_END + -3.5) / 2));
       this.scene.add(cap);
 
       // Glowing LED accent strip along top of divider
@@ -909,7 +976,7 @@ export class BowlingRenderer3D {
       });
       this.railLedMats.push(ledMat);
       const led = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.018, gutterLen), ledMat);
-      led.position.set(side * (GUT_HW + 0.03), 0.056, -((DECK_END + -3.5) / 2));
+      led.position.set(side * (GUT_HW + 0.025), 0.062, -((DECK_END + -3.5) / 2));
       this.scene.add(led);
     }
 
@@ -930,7 +997,7 @@ export class BowlingRenderer3D {
     for (const side of [-1, 1]) {
       const sideLane = new THREE.Mesh(new THREE.PlaneGeometry(1.5, laneLen + 1), sideLaneMat);
       sideLane.rotation.x = -Math.PI / 2;
-      sideLane.position.set(side * (GUT_HW + 0.92), -0.02, -((DECK_END + -3.5) / 2));
+      sideLane.position.set(side * (GUT_HW + 0.94), -0.02, -((DECK_END + -3.5) / 2));
       this.scene.add(sideLane);
 
       // Divider gutter strip between neighbor lane & wall
@@ -938,12 +1005,12 @@ export class BowlingRenderer3D {
         new THREE.BoxGeometry(0.14, 0.09, laneLen + 1),
         new THREE.MeshStandardMaterial({ color: "#1c0e08", roughness: 0.35, metalness: 0.45 }),
       );
-      outerRail.position.set(side * (GUT_HW + 1.68), 0.02, -((DECK_END + -3.5) / 2));
+      outerRail.position.set(side * (GUT_HW + 1.7), 0.02, -((DECK_END + -3.5) / 2));
       this.scene.add(outerRail);
 
       // Textured brick pub side wall
       const wall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 6.2, laneLen + 6), wallMat);
-      wall.position.set(side * 2.85, 2.8, -5.5);
+      wall.position.set(side * 3.05, 2.8, -5.5);
       this.scene.add(wall);
 
       // Glowing wall neon sign
@@ -953,7 +1020,7 @@ export class BowlingRenderer3D {
         new THREE.MeshBasicMaterial({ map: neonTex, transparent: true }),
       );
       neon.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
-      neon.position.set(side * 2.66, 1.65, -6.5);
+      neon.position.set(side * 2.86, 1.65, -6.5);
       this.scene.add(neon);
 
       // Warm wall sconce glow farther down the hall
@@ -961,7 +1028,7 @@ export class BowlingRenderer3D {
         new THREE.BoxGeometry(0.08, 0.32, 0.18),
         new THREE.MeshBasicMaterial({ color: side < 0 ? "#ff6fb8" : "#ffc54d" }),
       );
-      sconce.position.set(side * 2.66, 1.9, -2.5);
+      sconce.position.set(side * 2.86, 1.9, -2.5);
       this.scene.add(sconce);
     }
 
@@ -972,7 +1039,7 @@ export class BowlingRenderer3D {
     for (const z of [-2.4, -5.4, -8.4]) {
       for (const side of [-1, 1]) {
         const lamp = new THREE.Group();
-        lamp.position.set(side * 1.68, 2.55, z);
+        lamp.position.set(side * 1.85, 2.55, z);
         const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.9, 6), cordMat);
         cord.position.y = 0.55;
         lamp.add(cord);
@@ -997,14 +1064,14 @@ export class BowlingRenderer3D {
 
     // --- Dark Pin Pit & Back Bumper ---
     const pitFloor = new THREE.Mesh(
-      new THREE.BoxGeometry(4.4, 0.2, 2.4),
+      new THREE.BoxGeometry(4.8, 0.2, 2.4),
       new THREE.MeshStandardMaterial({ color: "#0b0604", roughness: 0.9 }),
     );
     pitFloor.position.set(0, -0.35, -(DECK_END + 1.0));
     this.scene.add(pitFloor);
 
     const backWall = new THREE.Mesh(
-      new THREE.BoxGeometry(6.4, 5.2, 0.4),
+      new THREE.BoxGeometry(6.8, 5.2, 0.4),
       wallMat,
     );
     backWall.position.set(0, 2.0, -(DECK_END + 1.85));
@@ -1015,29 +1082,29 @@ export class BowlingRenderer3D {
     maskGroup.position.set(0, 0, -(DECK_END - 0.1));
 
     const hood = new THREE.Mesh(
-      new THREE.BoxGeometry(2.08, 1.44, 0.65),
+      new THREE.BoxGeometry(2.36, 1.48, 0.65),
       new THREE.MeshStandardMaterial({ color: "#1c1310", roughness: 0.36, metalness: 0.62 }),
     );
-    hood.position.set(0, 1.74, 0);
+    hood.position.set(0, 1.76, 0);
     maskGroup.add(hood);
 
-    // Side pillars flanking pin deck
+    // Side pillars flanking pin deck (clear of gutter outer edge at ±0.96)
     for (const side of [-1, 1]) {
       const pillar = new THREE.Mesh(
         new THREE.BoxGeometry(0.18, 2.5, 0.55),
         new THREE.MeshStandardMaterial({ color: "#22120b", roughness: 0.4, metalness: 0.5 }),
       );
-      pillar.position.set(side * 1.02, 1.25, 0.05);
+      pillar.position.set(side * 1.16, 1.25, 0.05);
       maskGroup.add(pillar);
     }
 
     // Glowing "SKIDESPRÆLLER" marquee across top of pinsetter
     const marqueeTex = makeNeonSignTexture("SKIDESPRÆLLER", "#ffb627", "#ff4a1a");
     const marquee = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.94, 0.34),
+      new THREE.PlaneGeometry(2.16, 0.36),
       new THREE.MeshBasicMaterial({ map: marqueeTex }),
     );
-    marquee.position.set(0, 2.22, 0.335);
+    marquee.position.set(0, 2.26, 0.335);
     maskGroup.add(marquee);
 
     // Live overhead jumbo screen CanvasTexture
@@ -1048,7 +1115,7 @@ export class BowlingRenderer3D {
     this.screenTex = new THREE.CanvasTexture(this.screenCanvas);
     this.screenTex.colorSpace = THREE.SRGBColorSpace;
     const jumbo = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.82, 0.86),
+      new THREE.PlaneGeometry(1.98, 0.92),
       new THREE.MeshBasicMaterial({ map: this.screenTex }),
     );
     jumbo.position.set(0, 1.56, 0.335);
@@ -1074,15 +1141,14 @@ export class BowlingRenderer3D {
     this.sweeperGroup.visible = false;
     this.scene.add(this.sweeperGroup);
 
-    // --- 10 Real 3D Lacquered Bowling Pins (+ cute bunny ears for Kids Mode!) ---
+    // --- 10 Real 3D Lacquered Bowling Pins (+ contact shadows + cute bunny ears!) ---
     const pinGeo = makePinGeometry();
     const pinTex = makePinTexture(maxAniso);
-    const pinMat = new THREE.MeshPhysicalMaterial({
+    const pinMat = new THREE.MeshStandardMaterial({
       map: pinTex,
       roughness: 0.16,
-      metalness: 0.04,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
+      metalness: 0.08,
+      envMapIntensity: 0.9,
     });
     const earColors: [string, string][] = [
       ["#fff7fc", "#ff8fcf"],
@@ -1092,8 +1158,6 @@ export class BowlingRenderer3D {
     ];
     for (let i = 0; i < 10; i++) {
       const m = new THREE.Mesh(pinGeo, pinMat);
-      m.castShadow = true;
-      m.receiveShadow = true;
       const spot = PIN_SPOTS[i];
       m.position.set(spot.x, 0, -spot.z);
       const [c1, c2] = earColors[i % earColors.length];
@@ -1103,14 +1167,21 @@ export class BowlingRenderer3D {
       this.pinEars.push(ears);
       this.scene.add(m);
       this.pinMeshes.push(m);
+
+      const ps = new THREE.Mesh(shadowDiscGeo, shadowMat);
+      ps.rotation.x = -Math.PI / 2;
+      ps.position.set(spot.x, 0.004, -spot.z);
+      ps.scale.set(0.24, 0.24, 1);
+      this.scene.add(ps);
+      this.pinShadows.push(ps);
     }
 
-    // --- 3D Børnetilstand Props (Bunnies, Rainbow Arch, Balloons, Candy Bumpers!) ---
+    // --- 3D Børnetilstand Props (Bunnies, Raised Rainbow Arch, Balloons, Candy Bumpers!) ---
     this.kidsGroup = new THREE.Group();
     this.kidsGroup.visible = false;
     this.scene.add(this.kidsGroup);
 
-    // 6 Cute Hopping Bunnies along the dividers
+    // 6 Cute Hopping Bunnies along the dividers (+ static soft shadow disc)
     const bunnySpecs: { x: number; z: number; coat: string; inner: string; rotY: number }[] = [
       { x: -(GUT_HW + 0.28), z: -2.2, coat: "#fff9fc", inner: "#ff85c8", rotY: 0.72 },
       { x: GUT_HW + 0.28, z: -2.5, coat: "#ffe8f3", inner: "#ff66b2", rotY: -0.78 },
@@ -1125,16 +1196,22 @@ export class BowlingRenderer3D {
       b.group.rotation.y = spec.rotY;
       this.kidsGroup.add(b.group);
       this.bunnies.push({ ...b, baseY: 0.04, phase: idx * 1.15 });
+
+      const bs = new THREE.Mesh(shadowDiscGeo, shadowMat);
+      bs.rotation.x = -Math.PI / 2;
+      bs.position.set(spec.x, 0.042, spec.z);
+      bs.scale.set(0.38, 0.34, 1);
+      this.kidsGroup.add(bs);
     });
 
-    // Glowing 3D Rainbow Arch over the pin deck!
+    // Raised Glowing 3D Rainbow Arch behind pins so bunny ears on pins peek out clearly!
     const rainbowCols = ["#ff4b6e", "#ff9c2a", "#ffe033", "#4ce88a", "#44b8ff", "#b66bff"];
     const rainbowGroup = new THREE.Group();
-    rainbowGroup.position.set(0, 0.02, -10.85);
+    rainbowGroup.position.set(0, 0.06, -11.45);
     rainbowCols.forEach((col, i) => {
-      const r = 1.04 - i * 0.068;
+      const r = 1.32 - i * 0.062;
       const arc = new THREE.Mesh(
-        new THREE.TorusGeometry(r, 0.036, 10, 48, Math.PI),
+        new THREE.TorusGeometry(r, 0.032, 8, 36, Math.PI),
         new THREE.MeshStandardMaterial({
           color: col,
           emissive: col,
@@ -1158,12 +1235,12 @@ export class BowlingRenderer3D {
       grp.position.set(x, baseY, z);
 
       const balloon = new THREE.Mesh(
-        new THREE.SphereGeometry(0.16, 18, 16),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.SphereGeometry(0.16, 12, 10),
+        new THREE.MeshStandardMaterial({
           color: balCols[i],
-          roughness: 0.12,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.05,
+          roughness: 0.16,
+          metalness: 0.14,
+          envMapIntensity: 0.9,
         }),
       );
       balloon.scale.set(0.92, 1.12, 0.92);
@@ -1179,7 +1256,7 @@ export class BowlingRenderer3D {
       this.balloons.push({ group: grp, baseY, phase: i * 0.85 });
     }
 
-    // 2 Candy-striped 3D Kid Bumper Rails (rise smoothly over the gutters!)
+    // 2 Candy-striped 3D Kid Bumper Rails
     const bumperTex = makeBumperTexture();
     const bumperLen = PIN_Z + 0.35;
     for (const side of [-1, 1]) {
@@ -1191,7 +1268,7 @@ export class BowlingRenderer3D {
         metalness: 0.12,
       });
       const mesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.068, 0.068, bumperLen, 14),
+        new THREE.CylinderGeometry(0.068, 0.068, bumperLen, 10),
         mat,
       );
       mesh.rotation.x = Math.PI / 2;
@@ -1200,21 +1277,24 @@ export class BowlingRenderer3D {
       this.bumperMeshes.push({ mesh, mat, flash: 0 });
     }
 
-    // --- Real 3D Glossy Flaming Bowling Ball ---
-    const ballGeo = new THREE.SphereGeometry(BALL_R, 36, 28);
+    // --- Real 3D Glossy Flaming Bowling Ball (+ soft contact shadow) ---
+    const ballGeo = new THREE.SphereGeometry(BALL_R, 24, 18);
     const ballTex = makeFlamingBallTexture(maxAniso);
-    const ballMat = new THREE.MeshPhysicalMaterial({
+    const ballMat = new THREE.MeshStandardMaterial({
       map: ballTex,
-      roughness: 0.09,
-      metalness: 0.22,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
+      roughness: 0.11,
+      metalness: 0.24,
+      envMapIntensity: 1.0,
     });
     this.ballMesh = new THREE.Mesh(ballGeo, ballMat);
-    this.ballMesh.castShadow = true;
-    this.ballMesh.receiveShadow = true;
     this.ballMesh.position.set(0, BALL_R, 0);
     this.scene.add(this.ballMesh);
+
+    this.ballShadow = new THREE.Mesh(shadowDiscGeo, shadowMat);
+    this.ballShadow.rotation.x = -Math.PI / 2;
+    this.ballShadow.position.set(0, 0.005, 0);
+    this.ballShadow.scale.set(0.36, 0.36, 1);
+    this.scene.add(this.ballShadow);
 
     // Player-color glowing ring beneath the ball while aiming
     this.ballGlowMat = new THREE.MeshBasicMaterial({
@@ -1243,9 +1323,19 @@ export class BowlingRenderer3D {
       this.aimMarkers.push(m);
     }
 
-    // --- 3D Spark / Ember Pool ---
+    // --- Pre-allocated 3D Spark / Ember Pool (zero allocations during gameplay!) ---
     this.sparkGroup = new THREE.Group();
-    this.sparkGeo = new THREE.SphereGeometry(0.022, 6, 6);
+    this.sparkGeo = new THREE.SphereGeometry(0.022, 6, 5);
+    const sparkPalette = ["#ffd85c", "#ff8c3a", "#ff4b6e", "#4ce88a", "#44b8ff", "#b66bff"];
+    this.sparkMats = sparkPalette.map(
+      (col) => new THREE.MeshBasicMaterial({ color: col }),
+    );
+    for (let i = 0; i < 64; i++) {
+      const mesh = new THREE.Mesh(this.sparkGeo, this.sparkMats[i % this.sparkMats.length]);
+      mesh.visible = false;
+      this.sparkGroup.add(mesh);
+      this.sparks.push({ active: false, mesh, vx: 0, vy: 0, vz: 0, life: 0.4, t: 0 });
+    }
     this.scene.add(this.sparkGroup);
 
     this.resize(window.innerWidth, window.innerHeight);
@@ -1262,7 +1352,8 @@ export class BowlingRenderer3D {
   public resize(width: number, height: number) {
     const w = Math.max(2, Math.round(width));
     const h = Math.max(2, Math.round(height));
-    this.DPR = Math.min(window.devicePixelRatio || 1, 2);
+    // Cap WebGL pixel ratio at 1.5 for silky 60fps on Retina/iPhone displays
+    this.DPR = Math.min(window.devicePixelRatio || 1, 1.5);
     this.W = w;
     this.H = h;
 
@@ -1279,21 +1370,21 @@ export class BowlingRenderer3D {
     const aspect = w / h;
     this.camera.aspect = aspect;
 
-    // Frame the wider lane FULL HEIGHT from bottom edge to pinsetter marquee on both iPhone & iPad!
+    // Frame the wider lane + full concave gutters cleanly on both iPhone & iPad!
     if (aspect < 0.72) {
       // Portrait iPhone
-      this.camera.fov = 48;
-      this.baseCamPos.set(0, 2.08, 3.22);
+      this.camera.fov = 50;
+      this.baseCamPos.set(0, 2.12, 3.38);
       this.baseLook.set(0, -1.35, -9.5);
     } else if (aspect < 1.05) {
       // Square / Portrait iPad
-      this.camera.fov = 45;
-      this.baseCamPos.set(0, 2.02, 3.12);
+      this.camera.fov = 46;
+      this.baseCamPos.set(0, 2.06, 3.25);
       this.baseLook.set(0, -1.28, -9.5);
     } else {
       // Landscape iPad / Desktop
-      this.camera.fov = 42;
-      this.baseCamPos.set(0, 1.96, 3.15);
+      this.camera.fov = 43;
+      this.baseCamPos.set(0, 2.0, 3.25);
       this.baseLook.set(0, -1.15, -9.5);
     }
     this.camera.updateProjectionMatrix();
@@ -1322,53 +1413,144 @@ export class BowlingRenderer3D {
     this.shake = Math.min(1, Math.max(this.shake, amount));
   }
 
+  private spawnSpark(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    life: number,
+    matIdx: number,
+  ) {
+    const s = this.sparks[this.sparkCursor];
+    this.sparkCursor = (this.sparkCursor + 1) % this.sparks.length;
+    s.active = true;
+    s.vx = vx;
+    s.vy = vy;
+    s.vz = vz;
+    s.life = life;
+    s.t = 0;
+    s.mesh.material = this.sparkMats[matIdx % this.sparkMats.length];
+    s.mesh.position.set(x, y, z);
+    s.mesh.scale.setScalar(1);
+    s.mesh.visible = true;
+  }
+
   public spawnImpact(x: number, z: number, power = 0.7) {
-    const count = Math.round(5 + power * 9);
+    const count = Math.min(12, Math.round(4 + power * 6));
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const sp = 0.6 + Math.random() * 2.1 * power;
-      const col = i % 2 === 0 ? "#ffd85c" : "#ff8c3a";
-      const mesh = new THREE.Mesh(
-        this.sparkGeo,
-        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 1 }),
+      const sp = 0.6 + Math.random() * 2.0 * power;
+      this.spawnSpark(
+        x,
+        0.18 + Math.random() * 0.28,
+        -z,
+        Math.cos(a) * sp,
+        1.2 + Math.random() * 2.4 * power,
+        Math.sin(a) * sp,
+        0.35 + Math.random() * 0.3,
+        i % 2,
       );
-      mesh.position.set(x, 0.18 + Math.random() * 0.28, -z);
-      this.sparkGroup.add(mesh);
-      this.sparks.push({
-        mesh,
-        vx: Math.cos(a) * sp,
-        vy: 1.2 + Math.random() * 2.6 * power,
-        vz: Math.sin(a) * sp,
-        life: 0.35 + Math.random() * 0.35,
-        t: 0,
-      });
     }
   }
 
   public spawnStrikeBurst(x = 0, z = PIN_Z + 0.3) {
-    this.spawnImpact(x, z, 1.45);
-    this.spawnConfetti(140, false);
+    this.spawnImpact(x, z, 1.35);
+    this.spawnConfetti(110, false);
+  }
+
+  public spawnSpareBurst(x = 0, z = PIN_Z + 0.3) {
+    this.spawnImpact(x, z, 1.1);
+    this.spawnConfetti(65, false);
+  }
+
+  public spawnStrikeCelebration(streak = 1) {
+    // Big 3D golden/rainbow firework burst over the pin deck
+    for (let i = 0; i < 28; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 0.9 + Math.random() * 2.5;
+      this.spawnSpark(
+        (Math.random() - 0.5) * 0.4,
+        0.35 + Math.random() * 0.35,
+        -(PIN_Z + 0.3),
+        Math.cos(a) * sp,
+        2.0 + Math.random() * 3.0,
+        Math.sin(a) * sp,
+        0.75 + Math.random() * 0.55,
+        i % this.sparkMats.length,
+      );
+    }
+
+    // Twin confetti cannons from bottom-left & bottom-right + golden stars!
+    for (let i = 0; i < 190; i++) {
+      const fromLeft = i < 75;
+      const fromRight = i >= 75 && i < 150;
+      const x = fromLeft
+        ? 18 + Math.random() * 40
+        : fromRight
+          ? this.W - 18 - Math.random() * 40
+          : this.W / 2 + (Math.random() - 0.5) * 110;
+      const y = fromLeft || fromRight ? this.H * 0.86 : this.H * 0.36;
+      const vx = fromLeft
+        ? 140 + Math.random() * 440
+        : fromRight
+          ? -140 - Math.random() * 440
+          : (Math.random() - 0.5) * 660;
+      const vy = fromLeft || fromRight
+        ? -480 - Math.random() * 520
+        : -240 - Math.random() * 480;
+      const isStar = i % 5 === 0;
+      this.confetti.push({
+        x,
+        y,
+        vx,
+        vy,
+        r: Math.random() * 6,
+        vr: (Math.random() - 0.5) * 13,
+        w: isStar ? 9 + Math.random() * 6 : 6 + Math.random() * 7,
+        h: 4 + Math.random() * 5,
+        c: isStar ? "#ffd83d" : CONF_COL[(Math.random() * CONF_COL.length) | 0],
+        life: 3.1 + Math.random() * 2.1,
+        shape: isStar ? "star" : "rect",
+      });
+    }
+
+    // Rising glossy party balloons filling the screen!
+    const balloonCount = streak >= 2 ? 26 : 18;
+    for (let i = 0; i < balloonCount; i++) {
+      this.risingBalloons.push({
+        x: 24 + Math.random() * Math.max(100, this.W - 48),
+        y: this.H + 40 + Math.random() * 260,
+        vx: (Math.random() - 0.5) * 28,
+        vy: -(165 + Math.random() * 145),
+        r: 20 + Math.random() * 16,
+        color: BALLOON_COL[i % BALLOON_COL.length],
+        swayPhase: Math.random() * Math.PI * 2,
+        swayAmp: 16 + Math.random() * 20,
+        life: 4.5 + Math.random() * 2.0,
+      });
+    }
+
+    this.strikePartyTimer = 2.6;
+    this.triggerBunnyJump(2.4);
+    this.addShake(0.6);
   }
 
   public spawnRainbowBoing(x: number, z: number) {
-    const cols = ["#ff4b6e", "#ff9c2a", "#ffe033", "#4ce88a", "#44b8ff", "#b66bff"];
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 12; i++) {
       const a = Math.random() * Math.PI * 2;
-      const sp = 0.7 + Math.random() * 1.9;
-      const mesh = new THREE.Mesh(
-        this.sparkGeo,
-        new THREE.MeshBasicMaterial({ color: cols[i % cols.length], transparent: true, opacity: 1 }),
+      const sp = 0.7 + Math.random() * 1.8;
+      this.spawnSpark(
+        x,
+        0.14,
+        -z,
+        Math.cos(a) * sp,
+        1.4 + Math.random() * 2.1,
+        Math.sin(a) * sp,
+        0.42 + Math.random() * 0.25,
+        i % this.sparkMats.length,
       );
-      mesh.position.set(x, 0.14, -z);
-      this.sparkGroup.add(mesh);
-      this.sparks.push({
-        mesh,
-        vx: Math.cos(a) * sp,
-        vy: 1.4 + Math.random() * 2.2,
-        vz: Math.sin(a) * sp,
-        life: 0.45 + Math.random() * 0.3,
-        t: 0,
-      });
     }
   }
 
@@ -1384,6 +1566,7 @@ export class BowlingRenderer3D {
 
   public spawnConfetti(count: number, rain: boolean) {
     for (let i = 0; i < count; i++) {
+      const isStar = i % 6 === 0;
       this.confetti.push({
         x: rain ? Math.random() * this.W : this.W / 2 + (Math.random() - 0.5) * 90,
         y: rain ? -20 - Math.random() * this.H * 0.5 : this.H * 0.36,
@@ -1391,10 +1574,11 @@ export class BowlingRenderer3D {
         vy: rain ? 80 + Math.random() * 85 : -220 - Math.random() * 480,
         r: Math.random() * 6,
         vr: (Math.random() - 0.5) * 12,
-        w: 6 + Math.random() * 6,
+        w: isStar ? 9 + Math.random() * 5 : 6 + Math.random() * 6,
         h: 4 + Math.random() * 5,
-        c: CONF_COL[(Math.random() * CONF_COL.length) | 0],
+        c: isStar ? "#ffd83d" : CONF_COL[(Math.random() * CONF_COL.length) | 0],
         life: 2.8 + Math.random() * 2.0,
+        shape: isStar ? "star" : "rect",
       });
     }
   }
@@ -1507,13 +1691,13 @@ export class BowlingRenderer3D {
   }
 
   private updateSparks(dt: number) {
-    for (let i = this.sparks.length - 1; i >= 0; i--) {
+    for (let i = 0; i < this.sparks.length; i++) {
       const s = this.sparks[i];
+      if (!s.active) continue;
       s.t += dt;
       if (s.t >= s.life) {
-        this.sparkGroup.remove(s.mesh);
-        (s.mesh.material as THREE.Material).dispose();
-        this.sparks.splice(i, 1);
+        s.active = false;
+        s.mesh.visible = false;
         continue;
       }
       s.vy -= 7.5 * dt;
@@ -1521,18 +1705,29 @@ export class BowlingRenderer3D {
       s.mesh.position.y = Math.max(0.02, s.mesh.position.y + s.vy * dt);
       s.mesh.position.z += s.vz * dt;
       const k = 1 - s.t / s.life;
-      s.mesh.scale.setScalar(0.5 + k * 0.9);
-      (s.mesh.material as THREE.MeshBasicMaterial).opacity = k;
+      s.mesh.scale.setScalar(0.35 + k * 0.95);
     }
   }
 
   private drawHudOverlay(state: RenderInputState, dt: number) {
+    const pv = state.mode === "aim" && state.canInteract ? previewFromDrag(state.drag) : null;
+    const hasHud = !!(
+      pv ||
+      this.confetti.length > 0 ||
+      this.risingBalloons.length > 0 ||
+      state.banner ||
+      state.slowMoActive ||
+      this.strikePartyTimer > 0
+    );
+    if (!hasHud && !this.hudWasActive) return;
+
     const c = this.hudCtx;
     c.setTransform(this.DPR, 0, 0, this.DPR, 0, 0);
     c.clearRect(0, 0, this.W, this.H);
+    this.hudWasActive = hasHud;
+    if (!hasHud) return;
 
     // Sleek power gauge during swipe aiming
-    const pv = state.mode === "aim" && state.canInteract ? previewFromDrag(state.drag) : null;
     if (pv) {
       const x = this.W - 26;
       const y0 = this.H * 0.72;
@@ -1554,7 +1749,56 @@ export class BowlingRenderer3D {
       c.fill();
     }
 
-    // Confetti burst
+    // Rising glossy party balloons on Strike!
+    this.risingBalloons = this.risingBalloons.filter(
+      (bl) => (bl.life -= dt) > 0 && bl.y + bl.r * 2.2 > -80,
+    );
+    for (const bl of this.risingBalloons) {
+      bl.swayPhase += dt * 2.6;
+      bl.x += (bl.vx + Math.sin(bl.swayPhase) * bl.swayAmp) * dt;
+      bl.y += bl.vy * dt;
+
+      const rx = bl.r * 0.86;
+      const ry = bl.r * 1.08;
+      // Gently waving string
+      c.strokeStyle = "rgba(255,248,225,0.75)";
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(bl.x, bl.y + ry + 3);
+      c.quadraticCurveTo(
+        bl.x + Math.sin(bl.swayPhase * 1.4) * 12,
+        bl.y + ry + 26,
+        bl.x - Math.sin(bl.swayPhase) * 8,
+        bl.y + ry + 48,
+      );
+      c.stroke();
+
+      // Little triangular knot
+      c.fillStyle = bl.color;
+      c.beginPath();
+      c.moveTo(bl.x - 4, bl.y + ry + 4);
+      c.lineTo(bl.x + 4, bl.y + ry + 4);
+      c.lineTo(bl.x, bl.y + ry - 2);
+      c.closePath();
+      c.fill();
+
+      // Glossy oval balloon body
+      c.beginPath();
+      c.ellipse(bl.x, bl.y, rx, ry, 0, 0, Math.PI * 2);
+      c.fillStyle = bl.color;
+      c.fill();
+      c.strokeStyle = "rgba(255,255,255,0.35)";
+      c.lineWidth = 1.5;
+      c.stroke();
+
+      // Bright curved specular shine
+      c.fillStyle = "rgba(255,255,255,0.52)";
+      c.beginPath();
+      c.ellipse(bl.x - rx * 0.32, bl.y - ry * 0.32, rx * 0.22, ry * 0.34, -0.45, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // Confetti & golden star burst
     this.confetti = this.confetti.filter((q) => (q.life -= dt) > 0 && q.y < this.H + 40);
     for (const q of this.confetti) {
       q.vy += 510 * dt;
@@ -1566,9 +1810,35 @@ export class BowlingRenderer3D {
       c.save();
       c.translate(q.x, q.y);
       c.rotate(q.r);
-      c.scale(1, Math.cos(q.r * 1.3));
       c.fillStyle = q.c;
-      c.fillRect(-q.w / 2, -q.h / 2, q.w, q.h);
+      if (q.shape === "star") {
+        drawStar2D(c, q.w * 0.72);
+      } else {
+        c.scale(1, Math.cos(q.r * 1.3));
+        c.fillRect(-q.w / 2, -q.h / 2, q.w, q.h);
+      }
+      c.restore();
+    }
+
+    // Rotating golden sunburst halo behind the Strike banner!
+    if (this.strikePartyTimer > 0 && state.banner) {
+      const alpha = Math.min(0.45, this.strikePartyTimer * 0.35);
+      c.save();
+      c.globalAlpha = alpha;
+      c.translate(this.W / 2, this.H * 0.36);
+      c.rotate(this.t * 1.15);
+      const rays = 12;
+      const outerR = Math.max(this.W, this.H) * 0.5;
+      for (let i = 0; i < rays; i++) {
+        c.rotate((Math.PI * 2) / rays);
+        c.fillStyle = i % 2 === 0 ? "#ffd83d" : "#ff8e30";
+        c.beginPath();
+        c.moveTo(0, 0);
+        c.lineTo(-22, -outerR);
+        c.lineTo(22, -outerR);
+        c.closePath();
+        c.fill();
+      }
       c.restore();
     }
 
@@ -1638,18 +1908,32 @@ export class BowlingRenderer3D {
     this.t += dt;
     this.shake = Math.max(0, this.shake - dt * 1.8);
 
-    // Match side LED rails + ball aura to active player's color (or rainbow cycle in Kids Mode!)
-    if (state.kidsMode) {
+    // Strike party light pulsing on LED rails & pin-deck spotlight!
+    if (this.strikePartyTimer > 0) {
+      this.strikePartyTimer = Math.max(0, this.strikePartyTimer - dt);
+      const pHue = (this.t * 2.2) % 1;
+      this.railLedMats.forEach((mat, idx) => {
+        const h = (pHue + idx * 0.5) % 1;
+        mat.color.setHSL(h, 1, 0.64);
+        mat.emissive.setHSL(h, 1, 0.58);
+        mat.emissiveIntensity = 2.6;
+      });
+      this.deckSpot.intensity = 26 + Math.sin(this.t * 18) * 14 + 10;
+    } else if (state.kidsMode) {
       this.railLedMats.forEach((mat, idx) => {
         const hue = (this.t * 0.3 + idx * 0.35) % 1;
         mat.color.setHSL(hue, 0.95, 0.62);
         mat.emissive.setHSL(hue, 0.95, 0.56);
+        mat.emissiveIntensity = 1.5;
       });
+      this.deckSpot.intensity = 26;
     } else {
       for (const mat of this.railLedMats) {
         mat.color.set(state.activePlayerColor);
         mat.emissive.set(state.activePlayerColor);
+        mat.emissiveIntensity = 1.5;
       }
+      this.deckSpot.intensity = 26;
     }
     this.ballGlowMat.color.set(state.activePlayerColor);
 
@@ -1687,14 +1971,17 @@ export class BowlingRenderer3D {
       ears.visible = state.kidsMode;
     }
 
-    // Update 3D bowling ball
+    // Update 3D bowling ball & contact shadow (smoothly drops into concave gutter trough!)
     const b = state.ball;
-    const hideBall = state.mode === "menu" || (b.gone && b.z > DECK_END);
+    const hideBall = state.mode === "menu" || b.z > DECK_END + 0.12;
     this.ballMesh.visible = !hideBall;
+    const dropT = clamp((Math.abs(b.x) - (LANE_HW - 0.02)) / (GUT_CENTER - (LANE_HW - 0.02)), 0, 1);
+    this.ballShadow.visible = !hideBall && !b.gut && dropT < 0.35;
     if (!hideBall) {
-      const by = b.gut ? BALL_R - 0.055 : BALL_R;
+      const by = b.gut || dropT > 0 ? THREE.MathUtils.lerp(BALL_R, -0.01, dropT * dropT) : BALL_R;
       this.ballMesh.position.set(b.x, by, -b.z);
       this.ballMesh.rotation.set(-b.rot, 0.25 + b.x * 0.8, 0);
+      this.ballShadow.position.set(b.x, 0.005, -b.z);
     }
 
     this.ballGlowRing.visible = state.mode === "aim" && state.canInteract;
@@ -1704,43 +1991,41 @@ export class BowlingRenderer3D {
       this.ballGlowRing.scale.set(pulse, pulse, 1);
     }
 
-    // Fiery golden ember trail when rolling fast
+    // Fiery golden ember trail when rolling fast (uses pooled sparks!)
     if (state.mode === "replay" && !b.gut && !b.gone) {
       this.emberTimer += dt;
-      if (this.emberTimer > 0.025) {
+      if (this.emberTimer > 0.04) {
         this.emberTimer = 0;
-        const mesh = new THREE.Mesh(
-          this.sparkGeo,
-          new THREE.MeshBasicMaterial({
-            color: Math.random() < 0.5 ? "#ffb627" : state.activePlayerColor,
-            transparent: true,
-            opacity: 0.9,
-          }),
+        this.spawnSpark(
+          b.x + (Math.random() - 0.5) * 0.1,
+          0.05 + Math.random() * 0.09,
+          -(b.z - 0.08),
+          (Math.random() - 0.5) * 0.35,
+          0.35 + Math.random() * 0.7,
+          0.6 + Math.random() * 0.4,
+          0.32,
+          Math.random() < 0.5 ? 0 : 1,
         );
-        mesh.position.set(b.x + (Math.random() - 0.5) * 0.1, 0.05 + Math.random() * 0.09, -(b.z - 0.08));
-        this.sparkGroup.add(mesh);
-        this.sparks.push({
-          mesh,
-          vx: (Math.random() - 0.5) * 0.35,
-          vy: 0.35 + Math.random() * 0.7,
-          vz: 0.6 + Math.random() * 0.4,
-          life: 0.35,
-          t: 0,
-        });
       }
     }
 
-    // Update 10 real 3D bowling pins
-    const pinMap = new Map<number, PinSnap>();
-    for (const p of state.pins) pinMap.set(p.i, p);
+    // Update 10 real 3D bowling pins & contact shadows (zero allocations!)
+    for (let i = 0; i < 10; i++) this.pinLookup[i] = undefined;
+    for (let i = 0; i < state.pins.length; i++) {
+      const p = state.pins[i];
+      this.pinLookup[p.i] = p;
+    }
     for (let i = 0; i < 10; i++) {
       const m = this.pinMeshes[i];
-      const p = pinMap.get(i);
+      const sh = this.pinShadows[i];
+      const p = this.pinLookup[i];
       if (!p || (p.out && p.z > DECK_END + 0.5)) {
         m.visible = false;
+        sh.visible = false;
         continue;
       }
       m.visible = true;
+      sh.visible = true;
       const py = p.y ?? 0;
       m.position.set(p.x, py, -p.z);
 
@@ -1749,16 +2034,19 @@ export class BowlingRenderer3D {
           Math.sin(this.t * 14 + p.i * 2.1) * 0.12 * p.wob +
           Math.sin(this.t * 2 + p.i) * 0.008;
         m.rotation.set(wobAng * 0.4, p.yaw ?? 0, wobAng);
+        sh.position.set(p.x, 0.004, -p.z);
+        sh.scale.set(0.24, 0.24, 1);
       } else {
-        // Tilt smoothly around axis perpendicular to fall vector (fx, 0, -fz) in Three.js world space
         this.tmpAxis.set(-p.fz, 0, -p.fx);
         if (this.tmpAxis.lengthSq() < 1e-4) this.tmpAxis.set(1, 0, 0);
         this.tmpAxis.normalize();
         this.tmpQuatTilt.setFromAxisAngle(this.tmpAxis, p.tilt);
         this.tmpQuatYaw.setFromAxisAngle(this.tmpUp, p.yaw ?? 0);
         m.quaternion.copy(this.tmpQuatTilt).multiply(this.tmpQuatYaw);
-        // Lift fallen pin slightly so it rests cleanly on top of the wood lane instead of clipping through!
         m.position.y = py + Math.sin(p.tilt) * 0.075;
+        const tK = Math.sin(p.tilt);
+        sh.position.set(p.x + p.fx * tK * 0.22, 0.004, -(p.z + p.fz * tK * 0.22));
+        sh.scale.set(0.24 + tK * 0.22, 0.24 + tK * 0.22, 1);
       }
     }
 
@@ -1809,28 +2097,28 @@ export class BowlingRenderer3D {
     // Update 3D spark particles
     this.updateSparks(dt);
 
-    // Smooth camera tracking down the lane + strike slow-mo zoom + impact shake
-    const targetPos = this.baseCamPos.clone();
-    const targetLook = this.baseLook.clone();
+    // Smooth camera tracking down the lane + strike slow-mo zoom (zero allocations!)
+    this.targetPos.copy(this.baseCamPos);
+    this.targetLook.copy(this.baseLook);
     if (state.mode === "replay") {
       const follow = clamp(b.z / PIN_Z, 0, 1);
       const zoomZ = state.slowMoActive ? -5.05 : -3.95;
-      targetPos.set(
+      this.targetPos.set(
         b.x * 0.48,
         THREE.MathUtils.lerp(this.baseCamPos.y, state.slowMoActive ? 1.1 : 1.32, follow),
         THREE.MathUtils.lerp(this.baseCamPos.z, zoomZ, follow),
       );
-      targetLook.set(b.x * 0.25, THREE.MathUtils.lerp(-1.55, 0.28, follow), -PIN_Z);
+      this.targetLook.set(b.x * 0.25, THREE.MathUtils.lerp(-1.55, 0.28, follow), -PIN_Z);
     } else if (state.mode === "sweep") {
       if (state.sweepProgress < 0.55) {
-        targetPos.set(0, 1.35, -3.5);
-        targetLook.set(0, 0.25, -PIN_Z);
+        this.targetPos.set(0, 1.35, -3.5);
+        this.targetLook.set(0, 0.25, -PIN_Z);
       }
     }
 
     const lerpK = Math.min(1, dt * (state.mode === "replay" ? 3.8 : 2.6));
-    this.curCamPos.lerp(targetPos, lerpK);
-    this.curLook.lerp(targetLook, lerpK);
+    this.curCamPos.lerp(this.targetPos, lerpK);
+    this.curLook.lerp(this.targetLook, lerpK);
 
     const sh = this.shake * 0.065;
     this.camera.position.set(
