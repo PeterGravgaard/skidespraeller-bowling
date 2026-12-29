@@ -5,14 +5,11 @@ const CLIP_URLS: Record<ClipName, string> = {
   hit: `${import.meta.env.BASE_URL}assets/kegle_hit.mp3`,
   bell: `${import.meta.env.BASE_URL}assets/koklokke.mp3`,
 };
-const BG_URL = `${import.meta.env.BASE_URL}assets/baggrund.mp3`;
-const BG_VOL = 0.2;
 
-const PREF_KEY = "skidespraeller_audio_v2";
+const PREF_KEY = "skidespraeller_audio_v3";
 
 interface AudioPrefs {
   sfxOn: boolean;
-  musicOn: boolean;
 }
 
 function loadPrefs(): AudioPrefs {
@@ -22,13 +19,12 @@ function loadPrefs(): AudioPrefs {
       const parsed = JSON.parse(raw) as Partial<AudioPrefs>;
       return {
         sfxOn: parsed.sfxOn !== false,
-        musicOn: parsed.musicOn !== false,
       };
     }
   } catch {
     // ignore storage errors
   }
-  return { sfxOn: true, musicOn: true };
+  return { sfxOn: true };
 }
 
 function savePrefs(prefs: AudioPrefs) {
@@ -63,7 +59,6 @@ class SoundEngine {
   private clipPool: Record<ClipName, HTMLAudioElement[]> = { voice: [], hit: [], bell: [] };
   private clipUnlocked: Record<ClipName, boolean> = { voice: false, hit: false, bell: false };
   private clipUnlocking: Record<ClipName, boolean> = { voice: false, hit: false, bell: false };
-  private bgEl: HTMLAudioElement | null = null;
 
   private voiceBuf: AudioBuffer | null = null;
   private voiceLoading = false;
@@ -75,10 +70,6 @@ class SoundEngine {
 
   get sfxEnabled(): boolean {
     return this.prefs.sfxOn;
-  }
-
-  get musicEnabled(): boolean {
-    return this.prefs.musicOn;
   }
 
   private ensureContext(): AudioContext | null {
@@ -224,46 +215,6 @@ class SoundEngine {
         }
       });
     });
-
-    if (this.prefs.musicOn) {
-      this.startBg();
-    }
-  }
-
-  private startBg() {
-    if (!this.prefs.musicOn) return;
-    if (!this.bgEl) {
-      try {
-        const el = document.createElement("audio");
-        el.preload = "auto";
-        el.loop = true;
-        el.setAttribute("playsinline", "");
-        (el as unknown as { playsInline?: boolean }).playsInline = true;
-        el.src = BG_URL;
-        this.bgEl = el;
-      } catch {
-        return;
-      }
-    }
-    try {
-      this.bgEl.muted = false;
-      this.bgEl.loop = true;
-      this.bgEl.volume = BG_VOL;
-      if (this.bgEl.paused) {
-        quiet(this.bgEl.play());
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  private stopBg() {
-    if (!this.bgEl) return;
-    try {
-      this.bgEl.pause();
-    } catch {
-      // ignore
-    }
   }
 
   setSfxEnabled(on: boolean) {
@@ -282,17 +233,6 @@ class SoundEngine {
           }
         });
       });
-    }
-  }
-
-  setMusicEnabled(on: boolean) {
-    this.prefs.musicOn = on;
-    savePrefs(this.prefs);
-    if (on) {
-      this.unlock();
-      this.startBg();
-    } else {
-      this.stopBg();
     }
   }
 

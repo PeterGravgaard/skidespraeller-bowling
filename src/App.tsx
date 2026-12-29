@@ -31,12 +31,12 @@ import { OnlineLobby } from "./components/OnlineLobby";
 import { Scoreboard } from "./components/Scoreboard";
 import { bannerForRoll, localBanter } from "./game/banter";
 import {
-  BowlingRenderer,
+  BowlingRenderer3D,
   computeSwipeThrow,
   interpolateReplayFrame,
   type ActiveDrag,
   type BannerState,
-} from "./game/renderer";
+} from "./game/renderer3d";
 import { recordGameResults } from "./game/storage";
 import { MultiplayerClient, type ConnState } from "./net/multiplayerClient";
 
@@ -121,7 +121,8 @@ interface GameEngineRef {
 export default function App() {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const rendererRef = useRef<BowlingRenderer | null>(null);
+  const hudCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rendererRef = useRef<BowlingRenderer3D | null>(null);
   const netRef = useRef<MultiplayerClient | null>(null);
 
   const [uiScreen, setUiScreen] = useState<Screen>("menu");
@@ -131,7 +132,6 @@ export default function App() {
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [initialRoomCode] = useState<string | undefined>(getInitialRoomParam);
   const [sfxOn, setSfxOn] = useState(soundEngine.sfxEnabled);
-  const [musicOn, setMusicOn] = useState(soundEngine.musicEnabled);
   const [, setVersion] = useState(0);
 
   const forceUi = () => setVersion((v) => v + 1);
@@ -540,9 +540,10 @@ export default function App() {
   useEffect(() => {
     const root = rootRef.current;
     const cv = canvasRef.current;
-    if (!root || !cv) return;
+    const hudCv = hudCanvasRef.current;
+    if (!root || !cv || !hudCv) return;
 
-    const renderer = new BowlingRenderer(cv);
+    const renderer = new BowlingRenderer3D(cv, hudCv);
     rendererRef.current = renderer;
 
     const handleResize = () => {
@@ -663,6 +664,9 @@ export default function App() {
       }
 
       const active = g.players[g.cur] ?? g.players[0];
+      const activeRoll = active
+        ? Math.max(1, Math.min(3, (active.frames[active.frame] || []).length + 1))
+        : 1;
       const sweepProgress =
         g.phase === "sweep" && g.sweepTimer >= g.sweepDelay
           ? clamp((g.sweepTimer - g.sweepDelay) / 0.9, 0, 1)
@@ -684,6 +688,8 @@ export default function App() {
           activePlayerAvatar: active?.avatar ?? "bo",
           activePlayerColor: active?.color ?? "#3aa0ff",
           activeIsAi: !!active?.isAi,
+          activeFrame: active?.frame ?? 0,
+          activeRoll,
           aimX: g.aimX,
           canInteract: isMyLocalOrOnlineTurn(),
           ball: g.ball,
@@ -835,6 +841,7 @@ export default function App() {
       cv.removeEventListener("pointercancel", onPointerCancel);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", handleResize);
+      renderer.dispose();
       soundEngine.rumbleStop();
     };
   }, []);
@@ -861,12 +868,6 @@ export default function App() {
     const next = !sfxOn;
     setSfxOn(next);
     soundEngine.setSfxEnabled(next);
-  };
-
-  const handleToggleMusic = () => {
-    const next = !musicOn;
-    setMusicOn(next);
-    soundEngine.setMusicEnabled(next);
   };
 
   const handleTestSound = () => {
@@ -896,6 +897,11 @@ export default function App() {
   return (
     <div ref={rootRef} className="app-root">
       <canvas ref={canvasRef} className="game-canvas" />
+      <canvas
+        ref={hudCanvasRef}
+        className="game-canvas"
+        style={{ pointerEvents: "none" }}
+      />
 
       {isOnline && uiScreen === "playing" && connState !== "connected" && (
         <div className="conn-pill">
@@ -914,7 +920,7 @@ export default function App() {
       )}
 
       {uiScreen === "playing" && g.showHint && myTurnNow && (
-        <div className="hint-pill">👆 Swipe opad for at kaste · træk nederst for at flytte</div>
+        <div className="hint-pill">👆 Swipe opad · træk nederst for at flytte</div>
       )}
 
       {uiScreen === "playing" && isOnline && !myTurnNow && (
@@ -952,9 +958,7 @@ export default function App() {
       <AudioControls
         showMenuBtn={uiScreen !== "menu"}
         sfxOn={sfxOn}
-        musicOn={musicOn}
         onToggleSfx={handleToggleSfx}
-        onToggleMusic={handleToggleMusic}
         onTestSound={handleTestSound}
         onMenu={returnToMenu}
       />

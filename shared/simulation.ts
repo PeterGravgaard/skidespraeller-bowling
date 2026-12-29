@@ -46,8 +46,12 @@ interface SimPin {
   i: number;
   x: number;
   z: number;
+  y: number;
   vx: number;
   vz: number;
+  vy: number;
+  yaw: number;
+  vyaw: number;
   st: number;
   tilt: number;
   fx: number;
@@ -85,8 +89,12 @@ export function pinsFromMask(mask: number): SimPin[] {
       i,
       x: p.x,
       z: p.z,
+      y: 0,
       vx: 0,
       vz: 0,
+      vy: 0,
+      yaw: 0,
+      vyaw: 0,
       st: 0,
       tilt: 0,
       fx: 0,
@@ -113,6 +121,8 @@ export function pinSnapsFromMask(mask: number): PinSnap[] {
     i: p.i,
     x: p.x,
     z: p.z,
+    y: 0,
+    yaw: 0,
     st: 0,
     tilt: 0,
     fx: 0,
@@ -212,6 +222,8 @@ export function simulateThrow(
         i: p.i,
         x: round3(p.x),
         z: round3(p.z),
+        y: round3(p.y),
+        yaw: round3(p.yaw),
         st: p.st,
         tilt: round3(p.tilt),
         fx: round3(p.fx),
@@ -222,7 +234,7 @@ export function simulateThrow(
     );
   };
 
-  const topple = (p: SimPin, dx: number, dz: number, t: number) => {
+  const topple = (p: SimPin, dx: number, dz: number, t: number, hitStrength = 0.7) => {
     if (p.st !== 0) return;
     const l = Math.hypot(dx, dz) || 1;
     p.st = 1;
@@ -232,6 +244,8 @@ export function simulateThrow(
     p.fx /= l2;
     p.fz /= l2;
     p.tilt = 0.05;
+    p.vy = Math.max(p.vy, clamp(hitStrength * 0.28, 0.28, 1.55));
+    p.vyaw = (rng() - 0.5) * 11;
     events.push({ t: round3(t), kind: "topple", power: 0.7, x: round3(p.x), z: round3(p.z), pinIndex: p.i });
     if (rng() < 0.5) {
       events.push({ t: round3(t), kind: "clink", power: 0.65, x: round3(p.x), z: round3(p.z) });
@@ -315,7 +329,10 @@ export function simulateThrow(
               });
             }
             if (p.st === 0) {
-              topple(p, p.vx, p.vz, t);
+              topple(p, p.vx, p.vz, t, hit);
+            } else {
+              p.vy = Math.max(p.vy, clamp(hit * 0.22, 0.2, 1.35));
+              p.vyaw += (rng() - 0.5) * 8;
             }
           }
         }
@@ -362,8 +379,8 @@ export function simulateThrow(
                 z: round3((a.z + c.z) / 2),
               });
             }
-            if (a.st === 0) topple(a, a.vx, a.vz, t);
-            if (c.st === 0) topple(c, c.vx, c.vz, t);
+            if (a.st === 0) topple(a, a.vx, a.vz, t, hit);
+            if (c.st === 0) topple(c, c.vx, c.vz, t, hit);
           } else {
             a.wob = Math.max(a.wob, 0.55);
             c.wob = Math.max(c.wob, 0.55);
@@ -401,6 +418,23 @@ export function simulateThrow(
       }
       p.x += p.vx * FIXED_DT;
       p.z += p.vz * FIXED_DT;
+      // Vertical 3D hop + floor bounce & spin
+      if (p.y > 0 || p.vy > 0) {
+        p.vy -= 9.8 * FIXED_DT;
+        p.y += p.vy * FIXED_DT;
+        if (p.y <= 0) {
+          p.y = 0;
+          if (Math.abs(p.vy) > 0.65) {
+            p.vy *= -0.26;
+          } else {
+            p.vy = 0;
+          }
+        }
+      }
+      if (Math.abs(p.vyaw) > 0.05) {
+        p.yaw += p.vyaw * FIXED_DT;
+        p.vyaw *= p.st === 2 ? 0.96 : 0.99;
+      }
       if (p.wob > 0) p.wob = Math.max(0, p.wob - FIXED_DT * 1.2);
 
       if (Math.abs(p.x) > LANE_HW + 0.04) {

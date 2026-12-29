@@ -17,8 +17,8 @@ export interface AvatarMeta {
 }
 
 export const AVATAR_LIST: AvatarMeta[] = [
-  { id: "bo", label: "Bo", color: "#3aa0ff", image: "/assets/bo.jpg" },
-  { id: "vanessa", label: "Vanessa", color: "#ff5fa8", image: "/assets/vanessa.jpg" },
+  { id: "bo", label: "Bo", color: "#3aa0ff", image: "./assets/bo.jpg" },
+  { id: "vanessa", label: "Vanessa", color: "#ff5fa8", image: "./assets/vanessa.jpg" },
   { id: "lion", label: "Løve", color: "#ffb627", emoji: "🦁" },
   { id: "fox", label: "Ræv", color: "#ff7a33", emoji: "🦊" },
   { id: "crown", label: "Konge", color: "#ffd84d", emoji: "👑" },
@@ -64,6 +64,8 @@ export interface PinSnap {
   i: number;
   x: number;
   z: number;
+  y?: number;
+  yaw?: number;
   st: number; // 0 = standing, 1 = falling, 2 = down
   tilt: number;
   fx: number;

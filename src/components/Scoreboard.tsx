@@ -76,13 +76,6 @@ export function Scoreboard({ players, cur, roomCode, isMyTurn, isOver }: Props) 
           })}
         </div>
 
-        {/* Full 10-frame strip visible automatically on iPad / wide screens */}
-        {activePlayer && !isOver && (
-          <div className="wide-strip" onClick={() => setExpanded(true)}>
-            <PlayerFrameGrid player={activePlayer} active />
-          </div>
-        )}
-
         {!isOver && activePlayer && (
           <div className="turn-badge" onClick={() => setExpanded(true)}>
             {isMyTurn ? (

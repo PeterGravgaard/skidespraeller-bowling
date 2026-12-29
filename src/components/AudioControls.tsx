@@ -3,9 +3,7 @@ import { useState } from "react";
 interface Props {
   showMenuBtn: boolean;
   sfxOn: boolean;
-  musicOn: boolean;
   onToggleSfx: () => void;
-  onToggleMusic: () => void;
   onTestSound: () => void;
   onMenu: () => void;
 }
@@ -13,9 +11,7 @@ interface Props {
 export function AudioControls({
   showMenuBtn,
   sfxOn,
-  musicOn,
   onToggleSfx,
-  onToggleMusic,
   onTestSound,
   onMenu,
 }: Props) {
@@ -40,22 +36,18 @@ export function AudioControls({
         <button
           type="button"
           className="round-btn"
-          style={{ opacity: sfxOn || musicOn ? 1 : 0.6, fontSize: 18 }}
+          style={{ opacity: sfxOn ? 1 : 0.6, fontSize: 18 }}
           onClick={() => setOpen((v) => !v)}
           aria-label="Lydindstillinger"
         >
-          {sfxOn || musicOn ? "🔊" : "🔇"}
+          {sfxOn ? "🔊" : "🔇"}
         </button>
 
         {open && (
           <div className="audio-popover">
             <button type="button" className="audio-toggle" onClick={onToggleSfx}>
-              <span>Effekter & stemme</span>
+              <span>Lyd</span>
               <span>{sfxOn ? "TIL" : "FRA"}</span>
-            </button>
-            <button type="button" className="audio-toggle" onClick={onToggleMusic}>
-              <span>Baggrundsmusik</span>
-              <span>{musicOn ? "TIL" : "FRA"}</span>
             </button>
             <button
               type="button"

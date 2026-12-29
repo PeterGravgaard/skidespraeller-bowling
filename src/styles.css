@@ -404,13 +404,13 @@ input {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 175px);
   z-index: 7;
   background: rgba(255, 250, 236, 0.94);
   color: #4f2200;
   font-weight: 900;
-  font-size: 14.5px;
-  padding: 8px 16px;
+  font-size: 13.5px;
+  padding: 6px 14px;
   border-radius: 999px;
   border: 2.5px solid var(--amber);
   pointer-events: none;
