@@ -4,6 +4,9 @@ import { AvatarBadge } from "./AvatarBadge";
 
 interface Props {
   kidsMode: boolean;
+  resumeLabel?: string | null;
+  onResume?: () => void;
+  onLeaveOnline?: () => void;
   onToggleKidsMode: () => void;
   onQuickPlay: () => void;
   onOpenOnline: () => void;
@@ -13,6 +16,9 @@ interface Props {
 
 export function MenuScreen({
   kidsMode,
+  resumeLabel,
+  onResume,
+  onLeaveOnline,
   onToggleKidsMode,
   onQuickPlay,
   onOpenOnline,
@@ -37,6 +43,11 @@ export function MenuScreen({
         <div className="game-sub">Bo & Vanessa · v2 Multiplayer</div>
 
         <div className="stack">
+          {resumeLabel && onResume && (
+            <button className="btn-green" onClick={onResume} style={{ fontSize: 18 }}>
+              {resumeLabel}
+            </button>
+          )}
           <button className="btn-primary" onClick={onQuickPlay}>
             🎳 Hurtigt spil (Bo vs Vanessa)
           </button>
@@ -53,6 +64,11 @@ export function MenuScreen({
           >
             🐰 Børne-sjov (kaniner & bander): {kidsMode ? "TIL" : "FRA"}
           </button>
+          {onLeaveOnline && (
+            <button type="button" className="btn-ghost" onClick={onLeaveOnline}>
+              🚪 Forlad online rum
+            </button>
+          )}
         </div>
 
         <div className="row-btns">

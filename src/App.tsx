@@ -64,16 +64,16 @@ function loadKidsMode(): boolean {
 
 const SPECTATOR_REACTIONS = [
   { emoji: "🔔", text: "Koklokke!" },
+  { emoji: "🌟", text: "Du er så god!" },
+  { emoji: "🤣", text: "Haha!" },
+  { emoji: "🎺", text: "Wah-wah!" },
+  { emoji: "🥁", text: "Ba-dum!" },
+  { emoji: "👏", text: "Jubel!" },
   { emoji: "💨", text: "Prut!" },
-  { emoji: "🤢", text: "Bøvs!" },
   { emoji: "🦆", text: "Rap-rap!" },
   { emoji: "🐮", text: "Muh!" },
-  { emoji: "🎺", text: "Wah-wah!" },
   { emoji: "🧸", text: "Piv!" },
-  { emoji: "📯", text: "Trut!" },
-  { emoji: "🤡", text: "Dyt!" },
   { emoji: "🐰", text: "Boing!" },
-  { emoji: "😂", text: "Grin!" },
   { emoji: "🤪", text: "Skidespræller!" },
 ];
 
@@ -158,7 +158,9 @@ export default function App() {
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [initialRoomCode] = useState<string | undefined>(getInitialRoomParam);
   const [sfxOn, setSfxOn] = useState(soundEngine.sfxEnabled);
+  const [musicOn, setMusicOn] = useState(soundEngine.musicEnabled);
   const [kidsMode, setKidsMode] = useState<boolean>(loadKidsMode);
+  const [hasPausedLocal, setHasPausedLocal] = useState(false);
   const [, setVersion] = useState(0);
 
   const forceUi = () => setVersion((v) => v + 1);
@@ -238,6 +240,16 @@ export default function App() {
 
     if (snap.phase === "playing") {
       g.mode = "online";
+      // If user intentionally paused into the Menu, keep updating silently in background!
+      if (g.screen === "menu") {
+        g.players = snap.players;
+        g.cur = snap.cur;
+        g.standingMask = snap.standingMask;
+        g.currentIsSplit = snap.currentIsSplit;
+        g.aimX = snap.players[snap.cur]?.aimX ?? 0;
+        forceUi();
+        return;
+      }
       if (g.screen !== "playing") {
         g.screen = "playing";
         setUiScreen("playing");
@@ -356,7 +368,9 @@ export default function App() {
       rendererRef.current?.spawnSpareBurst();
       rendererRef.current?.triggerBunnyJump(1.6);
       rendererRef.current?.addShake(0.3);
-    } else if (replay.resultKind === "gutter" || replay.resultKind === "miss") {
+    } else if (replay.resultKind === "gutter") {
+      // gutter() already played wah-wah / haha / haha_rende when the ball dropped into the gutter!
+    } else if (replay.resultKind === "miss") {
       soundEngine.sad();
     } else {
       soundEngine.playRollOutcomeFlair(
@@ -462,6 +476,13 @@ export default function App() {
     soundEngine.unlock();
     soundEngine.click();
     const g = gRef.current;
+    if (onlineRoom && netRef.current) {
+      netRef.current.leaveRoom();
+      setOnlineRoom(null);
+      setOnlinePlayerId(null);
+      g.myPlayerId = null;
+    }
+    setHasPausedLocal(false);
     g.mode = "local";
     g.players = roster.map(createPlayerState);
     g.cur = 0;
@@ -498,10 +519,65 @@ export default function App() {
     return true;
   };
 
-  const returnToMenu = () => {
+  const pauseToMenu = () => {
     const g = gRef.current;
     soundEngine.rumbleStop();
-    if (g.mode === "online" && netRef.current) {
+    if (g.mode === "local" && g.screen === "playing") {
+      setHasPausedLocal(true);
+    }
+    g.drag = null;
+    g.screen = "menu";
+    setUiScreen("menu");
+    forceUi();
+  };
+
+  const resumeActiveGame = () => {
+    soundEngine.unlock();
+    soundEngine.click();
+    const g = gRef.current;
+    if (onlineRoom) {
+      if (onlineRoom.phase === "playing") {
+        g.mode = "online";
+        g.players = onlineRoom.players;
+        g.cur = onlineRoom.cur;
+        g.standingMask = onlineRoom.standingMask;
+        g.currentIsSplit = onlineRoom.currentIsSplit;
+        g.aimX = onlineRoom.players[onlineRoom.cur]?.aimX ?? 0;
+        g.ball = idleBall(g.aimX);
+        g.pins = pinSnapsFromMask(onlineRoom.standingMask);
+        g.phase = "aim";
+        g.replay = null;
+        g.screen = "playing";
+        setUiScreen("playing");
+        forceUi();
+        return;
+      }
+      if (onlineRoom.phase === "lobby") {
+        g.screen = "online_lobby";
+        setUiScreen("online_lobby");
+        forceUi();
+        return;
+      }
+      if (onlineRoom.phase === "finished") {
+        g.screen = "over";
+        setUiScreen("over");
+        forceUi();
+        return;
+      }
+    }
+    if (hasPausedLocal) {
+      g.mode = "local";
+      g.screen = "playing";
+      setUiScreen("playing");
+      forceUi();
+    }
+  };
+
+  const leaveAndReturnToMenu = () => {
+    const g = gRef.current;
+    soundEngine.rumbleStop();
+    setHasPausedLocal(false);
+    if (netRef.current && (g.mode === "online" || onlineRoom)) {
       netRef.current.leaveRoom();
       setOnlineRoom(null);
       setOnlinePlayerId(null);
@@ -554,15 +630,15 @@ export default function App() {
       },
       onReaction: (reaction: ReactionMessage) => {
         if (reaction.emoji === "🔔") soundEngine.playBell(0.32);
+        else if (reaction.emoji === "🌟") soundEngine.sayGood();
+        else if (reaction.emoji === "🤣") soundEngine.laugh();
+        else if (reaction.emoji === "🎺") soundEngine.sadTrombone();
+        else if (reaction.emoji === "🥁") soundEngine.baDumTss();
+        else if (reaction.emoji === "👏") soundEngine.crowdCheer();
         else if (reaction.emoji === "💨") soundEngine.fartPffft();
-        else if (reaction.emoji === "🤢") soundEngine.burp();
         else if (reaction.emoji === "🦆") soundEngine.duckQuack();
         else if (reaction.emoji === "🐮") soundEngine.mooCow();
-        else if (reaction.emoji === "🎺") soundEngine.sadTrombone();
         else if (reaction.emoji === "🧸") soundEngine.squeakyToy();
-        else if (reaction.emoji === "📯") soundEngine.partyHorn();
-        else if (reaction.emoji === "🤡") soundEngine.honk();
-        else if (reaction.emoji === "😂") soundEngine.giggle();
         else if (reaction.emoji === "🐰") {
           soundEngine.boing();
           rendererRef.current?.triggerBunnyJump(1.4);
@@ -925,6 +1001,10 @@ export default function App() {
     soundEngine.unlock();
     soundEngine.click();
     setOnlineError(null);
+    if (onlineRoom && onlineRoom.phase === "playing") {
+      resumeActiveGame();
+      return;
+    }
     netRef.current?.connect();
     gRef.current.screen = "online_lobby";
     setUiScreen("online_lobby");
@@ -934,6 +1014,12 @@ export default function App() {
     const next = !sfxOn;
     setSfxOn(next);
     soundEngine.setSfxEnabled(next);
+  };
+
+  const handleToggleMusic = () => {
+    const next = !musicOn;
+    setMusicOn(next);
+    soundEngine.setMusicEnabled(next);
   };
 
   const handleToggleKidsMode = () => {
@@ -959,18 +1045,16 @@ export default function App() {
     soundEngine.unlock();
     if (sound === "vanessa") soundEngine.playSkide("vanessa");
     else if (sound === "bo") soundEngine.playSkide("bo");
+    else if (sound === "du_er_god") soundEngine.sayGood();
+    else if (sound === "haha") soundEngine.laugh();
+    else if (sound === "trombone") soundEngine.sadTrombone();
+    else if (sound === "rimshot") soundEngine.baDumTss();
     else if (sound === "fart") soundEngine.fartPffft();
-    else if (sound === "burp") soundEngine.burp();
     else if (sound === "duck") soundEngine.duckQuack();
     else if (sound === "moo") soundEngine.mooCow();
-    else if (sound === "trombone") soundEngine.sadTrombone();
     else if (sound === "squeak") soundEngine.squeakyToy();
-    else if (sound === "horn") soundEngine.partyHorn();
-    else if (sound === "honk") soundEngine.honk();
-    else if (sound === "giggle") {
-      soundEngine.giggle();
-      rendererRef.current?.triggerBunnyJump(1.1);
-    } else if (sound === "boing") {
+    else if (sound === "cheer") soundEngine.crowdCheer();
+    else if (sound === "boing") {
       soundEngine.boing();
       rendererRef.current?.triggerBunnyJump(1.2);
     }
@@ -1064,17 +1148,30 @@ export default function App() {
       <AudioControls
         showMenuBtn={uiScreen !== "menu"}
         sfxOn={sfxOn}
+        musicOn={musicOn}
         kidsMode={kidsMode}
         onToggleSfx={handleToggleSfx}
+        onToggleMusic={handleToggleMusic}
         onToggleKidsMode={handleToggleKidsMode}
         onPlayFunny={handlePlayFunny}
         onTestSound={handleTestSound}
-        onMenu={returnToMenu}
+        onMenu={uiScreen === "playing" ? pauseToMenu : leaveAndReturnToMenu}
       />
 
       {uiScreen === "menu" && (
         <MenuScreen
           kidsMode={kidsMode}
+          resumeLabel={
+            onlineRoom
+              ? onlineRoom.phase === "playing"
+                ? `▶ Tilbage til kampen (#${onlineRoom.code})`
+                : `▶ Tilbage til rum #${onlineRoom.code}`
+              : hasPausedLocal
+                ? "▶ Fortsæt lokal kamp"
+                : null
+          }
+          onResume={resumeActiveGame}
+          onLeaveOnline={onlineRoom ? leaveAndReturnToMenu : undefined}
           onToggleKidsMode={handleToggleKidsMode}
           onQuickPlay={() => startLocalGame(QUICK_ROSTER)}
           onOpenOnline={openOnlineLobby}
@@ -1135,7 +1232,7 @@ export default function App() {
             setOnlineError(null);
             gRef.current.myPlayerId = null;
           }}
-          onBack={returnToMenu}
+          onBack={leaveAndReturnToMenu}
         />
       )}
 
@@ -1146,7 +1243,7 @@ export default function App() {
           isHost={isHost}
           newRecord={g.newRecord}
           onRematch={handleRematch}
-          onMenu={returnToMenu}
+          onMenu={leaveAndReturnToMenu}
         />
       )}
     </div>

@@ -1,17 +1,50 @@
-type ClipName = "voice_bo" | "voice_vanessa" | "hit" | "bell";
+type ClipName =
+  | "voice_bo"
+  | "voice_vanessa"
+  | "hit"
+  | "bell"
+  | "wah_wah"
+  | "cheer"
+  | "haha"
+  | "rimshot"
+  | "fart"
+  | "squeak"
+  | "moo"
+  | "duck"
+  | "du_er_god"
+  | "haha_rende"
+  | "kaempe_strike"
+  | "flot_spare"
+  | "taet_paa";
 
 const CLIP_URLS: Record<ClipName, string> = {
   voice_bo: `${import.meta.env.BASE_URL}assets/skidespraeller.mp3`,
   voice_vanessa: `${import.meta.env.BASE_URL}assets/skidespraeller_vanessa.mp3`,
   hit: `${import.meta.env.BASE_URL}assets/kegle_hit.mp3`,
   bell: `${import.meta.env.BASE_URL}assets/koklokke.mp3`,
+  wah_wah: `${import.meta.env.BASE_URL}assets/wah_wah.mp3`,
+  cheer: `${import.meta.env.BASE_URL}assets/cheer.mp3`,
+  haha: `${import.meta.env.BASE_URL}assets/haha.mp3`,
+  rimshot: `${import.meta.env.BASE_URL}assets/rimshot.mp3`,
+  fart: `${import.meta.env.BASE_URL}assets/fart.mp3`,
+  squeak: `${import.meta.env.BASE_URL}assets/squeak.mp3`,
+  moo: `${import.meta.env.BASE_URL}assets/moo.mp3`,
+  duck: `${import.meta.env.BASE_URL}assets/duck.mp3`,
+  du_er_god: `${import.meta.env.BASE_URL}assets/du_er_god.mp3`,
+  haha_rende: `${import.meta.env.BASE_URL}assets/haha_rende.mp3`,
+  kaempe_strike: `${import.meta.env.BASE_URL}assets/kaempe_strike.mp3`,
+  flot_spare: `${import.meta.env.BASE_URL}assets/flot_spare.mp3`,
+  taet_paa: `${import.meta.env.BASE_URL}assets/taet_paa.mp3`,
 };
 
-const ALL_CLIPS: ClipName[] = ["voice_bo", "voice_vanessa", "hit", "bell"];
-const PREF_KEY = "skidespraeller_audio_v3";
+const ALL_CLIPS: ClipName[] = Object.keys(CLIP_URLS) as ClipName[];
+const BG_URL = `${import.meta.env.BASE_URL}assets/bgm.mp3`;
+const BG_VOL = 0.24;
+const PREF_KEY = "skidespraeller_audio_v4";
 
 interface AudioPrefs {
   sfxOn: boolean;
+  musicOn: boolean;
 }
 
 function loadPrefs(): AudioPrefs {
@@ -19,12 +52,15 @@ function loadPrefs(): AudioPrefs {
     const raw = localStorage.getItem(PREF_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AudioPrefs>;
-      return { sfxOn: parsed.sfxOn !== false };
+      return {
+        sfxOn: parsed.sfxOn !== false,
+        musicOn: parsed.musicOn !== false,
+      };
     }
   } catch {
     // ignore storage errors
   }
-  return { sfxOn: true };
+  return { sfxOn: true, musicOn: true };
 }
 
 function savePrefs(prefs: AudioPrefs) {
@@ -62,26 +98,12 @@ class SoundEngine {
   private pendingVoice: ClipName | null = null;
   private pendingVoiceAt = 0;
 
-  // HTML5 <audio> fallback pool (used only if buffer isn't decoded yet)
-  private clipPool: Record<ClipName, HTMLAudioElement[]> = {
-    voice_bo: [],
-    voice_vanessa: [],
-    hit: [],
-    bell: [],
-  };
-  private clipUnlocked: Record<ClipName, boolean> = {
-    voice_bo: false,
-    voice_vanessa: false,
-    hit: false,
-    bell: false,
-  };
-  private clipUnlocking: Record<ClipName, boolean> = {
-    voice_bo: false,
-    voice_vanessa: false,
-    hit: false,
-    bell: false,
-  };
+  // HTML5 <audio> fallback pool (used only for iOS voice unlock while buffer decodes)
+  private clipPool: Partial<Record<ClipName, HTMLAudioElement[]>> = {};
+  private clipUnlocked: Partial<Record<ClipName, boolean>> = {};
+  private clipUnlocking: Partial<Record<ClipName, boolean>> = {};
 
+  private bgEl: HTMLAudioElement | null = null;
   private prefs: AudioPrefs = loadPrefs();
   private lastClack = 0;
   private bellNext = 0;
@@ -89,6 +111,57 @@ class SoundEngine {
 
   get sfxEnabled(): boolean {
     return this.prefs.sfxOn;
+  }
+
+  get musicEnabled(): boolean {
+    return this.prefs.musicOn;
+  }
+
+  private startBg() {
+    if (!this.prefs.musicOn) return;
+    if (!this.bgEl) {
+      try {
+        const el = document.createElement("audio");
+        el.preload = "auto";
+        el.loop = true;
+        el.setAttribute("playsinline", "");
+        (el as unknown as { playsInline?: boolean }).playsInline = true;
+        el.src = BG_URL;
+        this.bgEl = el;
+      } catch {
+        return;
+      }
+    }
+    try {
+      this.bgEl.muted = false;
+      this.bgEl.loop = true;
+      this.bgEl.volume = BG_VOL;
+      if (this.bgEl.paused) {
+        quiet(this.bgEl.play());
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private stopBg() {
+    if (!this.bgEl) return;
+    try {
+      this.bgEl.pause();
+    } catch {
+      // ignore
+    }
+  }
+
+  setMusicEnabled(on: boolean) {
+    this.prefs.musicOn = on;
+    savePrefs(this.prefs);
+    if (on) {
+      this.unlock();
+      this.startBg();
+    } else {
+      this.stopBg();
+    }
   }
 
   private ensureContext(): AudioContext | null {
@@ -181,7 +254,11 @@ class SoundEngine {
   }
 
   private poolFor(name: ClipName): HTMLAudioElement[] {
-    const pool = this.clipPool[name];
+    let pool = this.clipPool[name];
+    if (!pool) {
+      pool = [];
+      this.clipPool[name] = pool;
+    }
     if (!pool.length) {
       const el = this.makeClipEl(name);
       if (el) pool.push(el);
@@ -208,10 +285,14 @@ class SoundEngine {
       } catch {
         // ignore
       }
-      // Decode all 4 clips once into Web Audio memory buffers (zero stutter during gameplay!)
+      // Decode all clips once into Web Audio memory buffers (zero stutter during gameplay!)
       for (const name of ALL_CLIPS) {
         this.loadBuffer(name);
       }
+    }
+
+    if (this.prefs.musicOn) {
+      this.startBg();
     }
 
     // Unlock HTML5 voice fallback elements only once inside user gesture (for iOS silent switch)
@@ -254,7 +335,7 @@ class SoundEngine {
       this.rumbleStop();
       this.pendingVoice = null;
       for (const name of ALL_CLIPS) {
-        this.clipPool[name].forEach((el) => {
+        this.clipPool[name]?.forEach((el) => {
           try {
             el.pause();
           } catch {
@@ -598,6 +679,7 @@ class SoundEngine {
 
   fartPffft() {
     if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("fart", 1.15)) return;
     const ac = this.ensureContext();
     if (!ac || !this.sfxBus) return;
     try {
@@ -732,6 +814,7 @@ class SoundEngine {
 
   duckQuack() {
     if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("duck", 1.1)) return;
     const ac = this.ensureContext();
     if (!ac || !this.sfxBus) return;
     [0, 0.19, 0.37].forEach((delay, idx) => {
@@ -768,6 +851,7 @@ class SoundEngine {
 
   mooCow() {
     if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("moo", 1.05)) return;
     const ac = this.ensureContext();
     if (!ac || !this.sfxBus) return;
     try {
@@ -812,6 +896,7 @@ class SoundEngine {
 
   squeakyToy() {
     if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("squeak", 1.1)) return;
     const ac = this.ensureContext();
     if (!ac || !this.sfxBus) return;
     [0, 0.18].forEach((delay, idx) => {
@@ -838,6 +923,7 @@ class SoundEngine {
 
   sadTrombone() {
     if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("wah_wah", 1.15)) return;
     const ac = this.ensureContext();
     if (!ac || !this.sfxBus) return;
     const notes = [
@@ -970,8 +1056,45 @@ class SoundEngine {
     });
   }
 
+  laugh() {
+    if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("haha", 1.1)) return;
+    this.giggle();
+  }
+
+  sayGood() {
+    if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("du_er_god", 1.25)) return;
+    this.playClip("du_er_god", 1);
+  }
+
+  sayGutterHaha() {
+    if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("haha_rende", 1.25)) return;
+    this.laugh();
+  }
+
+  sayStrike() {
+    if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("kaempe_strike", 1.25)) return;
+    this.playClip("kaempe_strike", 1);
+  }
+
+  saySpare() {
+    if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("flot_spare", 1.25)) return;
+    this.playClip("flot_spare", 1);
+  }
+
+  sayClose() {
+    if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("taet_paa", 1.25)) return;
+    this.playClip("taet_paa", 1);
+  }
+
   baDumTss() {
     if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("rimshot", 1.1)) return;
     this.tone(185, 0.14, { type: "triangle", to: 90, vol: 0.34, delay: 0, attack: 0.004 });
     this.tone(140, 0.18, { type: "triangle", to: 65, vol: 0.36, delay: 0.17, attack: 0.004 });
     this.noise(0.06, { type: "highpass", f: 1800, vol: 0.16, delay: 0.17 });
@@ -1009,26 +1132,29 @@ class SoundEngine {
   playRollOutcomeFlair(kind: string, knocked: number, leftSplit: boolean, kidsMode: boolean) {
     if (!this.prefs.sfxOn) return;
     if (leftSplit) {
-      if (Math.random() < 0.5) this.baDumTss();
-      else this.honk();
+      if (Math.random() < 0.55) this.baDumTss();
+      else this.sadTrombone();
       return;
     }
     if (kind === "spare" || kind === "split_spare") {
-      window.setTimeout(() => this.woohoo(), 320);
+      return; // handled directly inside spare() with real Danish voice callout
+    }
+    if (kind === "normal" && knocked >= 8) {
+      if (Math.random() < 0.55) this.sayGood();
+      else this.sayClose();
       return;
     }
-    if (kind === "normal" && knocked >= 7) {
-      if (kidsMode && Math.random() < 0.5) this.giggle();
+    if (kind === "normal" && knocked === 7) {
+      if (kidsMode && Math.random() < 0.5) this.sayGood();
       else this.woohoo();
       return;
     }
     if (kind === "normal" && knocked >= 1 && knocked <= 3) {
       const lowPool = [
         () => this.baDumTss(),
+        () => this.laugh(),
         () => this.duckQuack(),
-        () => this.frogRibbit(),
-        () => this.burp(),
-        () => this.honk(),
+        () => this.fartPffft(),
         () => this.squeakyToy(),
       ];
       lowPool[Math.floor(Math.random() * lowPool.length)]();
@@ -1047,26 +1173,30 @@ class SoundEngine {
   }
 
   gutter() {
-    this.noise(0.35, { type: "lowpass", f: 400, to: 120, vol: 0.35 });
-    this.tone(140, 0.3, { type: "square", to: 70, vol: 0.06 });
-    if (Math.random() < 0.5) this.slideWhistleDown();
-    else this.cartoonSlip();
+    this.noise(0.32, { type: "lowpass", f: 400, to: 120, vol: 0.3 });
+    this.tone(140, 0.25, { type: "square", to: 70, vol: 0.05 });
     const r = Math.random();
-    if (r < 0.16) window.setTimeout(() => this.fartPffft(), 380);
-    else if (r < 0.28) window.setTimeout(() => this.duckQuack(), 380);
-    else if (r < 0.4) window.setTimeout(() => this.burp(), 380);
-    else if (r < 0.5) window.setTimeout(() => this.honk(), 380);
-    else if (r < 0.6) window.setTimeout(() => this.frogRibbit(), 380);
-    else if (r < 0.7) window.setTimeout(() => this.mooCow(), 380);
+    if (r < 0.4) {
+      window.setTimeout(() => this.sadTrombone(), 160);
+    } else if (r < 0.65) {
+      window.setTimeout(() => this.laugh(), 180);
+    } else if (r < 0.85) {
+      window.setTimeout(() => this.sayGutterHaha(), 180);
+    } else if (r < 0.93) {
+      window.setTimeout(() => this.fartPffft(), 180);
+    } else {
+      window.setTimeout(() => this.duckQuack(), 180);
+    }
   }
 
   sad() {
-    if (Math.random() < 0.65) this.sadTrombone();
+    if (Math.random() < 0.72) this.sadTrombone();
     else this.baDumTss();
   }
 
   crowdCheer() {
     if (!this.prefs.sfxOn) return;
+    if (this.playBuffer("cheer", 1.15)) return;
     const ac = this.ensureContext();
     if (!ac || !this.sfxBus) return;
     const layers = [
@@ -1116,16 +1246,24 @@ class SoundEngine {
     [67, 72, 76, 79].forEach((m, i) =>
       this.tone(mf(m), 0.28, { type: "triangle", vol: 0.13, delay: i * 0.08 }),
     );
+    window.setTimeout(() => {
+      if (Math.random() < 0.55) this.saySpare();
+      else this.sayGood();
+    }, 420);
   }
 
   strike(streak = 1) {
     const shift = Math.min(4, Math.max(0, (streak - 1) * 2));
-    // Crowd cheer + balloon pops + festive cowbell cascade
+    // Real crowd cheer + balloon pops + festive cowbell cascade + Danish voice praise!
     this.crowdCheer();
     this.balloonPops();
     [0, 0.11, 0.22, 0.33].forEach((d) => this.cowbell(0.32, 0.3, d));
     this.cowbell(0.42, 1.9, 0.46);
     window.setTimeout(() => this.partyHorn(), 280);
+    window.setTimeout(() => {
+      if (Math.random() < 0.55) this.sayStrike();
+      else this.sayGood();
+    }, 520);
 
     // Triumphant brassy fanfare chord swell (distinct from spare!)
     const ac = this.ac;

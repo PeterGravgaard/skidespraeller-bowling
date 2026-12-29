@@ -3,22 +3,24 @@ import { useState } from "react";
 export type FunnySoundId =
   | "vanessa"
   | "bo"
+  | "du_er_god"
+  | "haha"
+  | "trombone"
+  | "rimshot"
   | "fart"
-  | "burp"
   | "duck"
   | "moo"
-  | "trombone"
   | "squeak"
-  | "horn"
-  | "honk"
-  | "boing"
-  | "giggle";
+  | "cheer"
+  | "boing";
 
 interface Props {
   showMenuBtn: boolean;
   sfxOn: boolean;
+  musicOn: boolean;
   kidsMode: boolean;
   onToggleSfx: () => void;
+  onToggleMusic: () => void;
   onToggleKidsMode: () => void;
   onPlayFunny: (sound: FunnySoundId) => void;
   onTestSound: () => void;
@@ -28,23 +30,25 @@ interface Props {
 const FUNNY_BUTTONS: { id: FunnySoundId; label: string }[] = [
   { id: "vanessa", label: "👧 Vanessa" },
   { id: "bo", label: "👨 Bo" },
+  { id: "du_er_god", label: "🌟 Så god!" },
+  { id: "haha", label: "🤣 Haha!" },
+  { id: "trombone", label: "🎺 Wah-wah" },
+  { id: "rimshot", label: "🥁 Ba-dum" },
   { id: "fart", label: "💨 Prut" },
-  { id: "burp", label: "🤢 Bøvs" },
   { id: "duck", label: "🦆 Rap-rap" },
   { id: "moo", label: "🐮 Muh" },
-  { id: "trombone", label: "🎺 Wah-wah" },
   { id: "squeak", label: "🧸 Piv" },
-  { id: "horn", label: "📯 Trut" },
-  { id: "honk", label: "🤡 Dyt" },
+  { id: "cheer", label: "👏 Jubel" },
   { id: "boing", label: "🐰 Boing" },
-  { id: "giggle", label: "😂 Grin" },
 ];
 
 export function AudioControls({
   showMenuBtn,
   sfxOn,
+  musicOn,
   kidsMode,
   onToggleSfx,
+  onToggleMusic,
   onToggleKidsMode,
   onPlayFunny,
   onTestSound,
@@ -79,6 +83,16 @@ export function AudioControls({
           </button>
         </>
       )}
+      <button
+        type="button"
+        className={`round-btn ${musicOn ? "music-active" : ""}`}
+        style={{ fontSize: 18, opacity: musicOn ? 1 : 0.55 }}
+        onClick={onToggleMusic}
+        aria-label={musicOn ? "Slå baggrundsmusik fra" : "Slå baggrundsmusik til"}
+        title={musicOn ? "Musik: TIL" : "Musik: FRA"}
+      >
+        {musicOn ? "🎵" : "🔇"}
+      </button>
       <div style={{ position: "relative" }}>
         <button
           type="button"
@@ -93,8 +107,12 @@ export function AudioControls({
         {open && (
           <div className="audio-popover">
             <button type="button" className="audio-toggle" onClick={onToggleSfx}>
-              <span>Lyd</span>
+              <span>Lydeffekter</span>
               <span>{sfxOn ? "TIL" : "FRA"}</span>
+            </button>
+            <button type="button" className="audio-toggle" onClick={onToggleMusic}>
+              <span>Musik</span>
+              <span>{musicOn ? "TIL" : "FRA"}</span>
             </button>
             <button
               type="button"

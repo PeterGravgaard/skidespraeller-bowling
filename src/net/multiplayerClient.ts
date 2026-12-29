@@ -9,6 +9,7 @@ import type {
 export type ConnState = "disconnected" | "connecting" | "connected";
 
 const SESSION_KEY = "skidespraeller_session_v2";
+const SESSION_MAX_AGE_MS = 4 * 60 * 60 * 1000;
 
 /**
  * WebSocket URL for the game server.
@@ -39,6 +40,7 @@ export function getServerHttpUrl(): string {
 interface SavedSession {
   code: string;
   playerId: string;
+  savedAt?: number;
 }
 
 export interface ClientListeners {
@@ -76,24 +78,35 @@ export class MultiplayerClient {
   }
 
   private loadSession(): SavedSession | null {
-    try {
-      const raw = sessionStorage.getItem(SESSION_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as Partial<SavedSession>;
-      if (parsed.code && parsed.playerId) {
-        return { code: parsed.code, playerId: parsed.playerId };
+    const read = (store: Storage): SavedSession | null => {
+      try {
+        const raw = store.getItem(SESSION_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Partial<SavedSession>;
+        if (!parsed.code || !parsed.playerId) return null;
+        if (parsed.savedAt && Date.now() - parsed.savedAt > SESSION_MAX_AGE_MS) {
+          store.removeItem(SESSION_KEY);
+          return null;
+        }
+        return { code: parsed.code, playerId: parsed.playerId, savedAt: parsed.savedAt };
+      } catch {
+        return null;
       }
-    } catch {
-      // ignore
-    }
-    return null;
+    };
+    return read(localStorage) || read(sessionStorage);
   }
 
   private saveSession(code: string, playerId: string) {
     this.code = code;
     this.playerId = playerId;
+    const payload = JSON.stringify({ code, playerId, savedAt: Date.now() });
     try {
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify({ code, playerId }));
+      localStorage.setItem(SESSION_KEY, payload);
+    } catch {
+      // ignore
+    }
+    try {
+      sessionStorage.setItem(SESSION_KEY, payload);
     } catch {
       // ignore
     }
@@ -102,6 +115,11 @@ export class MultiplayerClient {
   public clearSession() {
     this.code = null;
     this.playerId = null;
+    try {
+      localStorage.removeItem(SESSION_KEY);
+    } catch {
+      // ignore
+    }
     try {
       sessionStorage.removeItem(SESSION_KEY);
     } catch {

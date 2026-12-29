@@ -449,6 +449,21 @@ export function createBowlingServer(opts: ServerOptions = {}) {
         return;
       }
       if (room.phase !== "lobby") {
+        // Allow seamless rejoin into a disconnected human player seat!
+        const reqName = cleanName(msg.name, "").toLowerCase();
+        const disconnected = room.players.filter((p) => !p.isAi && !p.connected);
+        const seat =
+          disconnected.find((p) => reqName && p.name.toLowerCase() === reqName) ||
+          (disconnected.length === 1 ? disconnected[0] : undefined);
+        if (seat) {
+          room.sockets.set(seat.id, ws);
+          seat.connected = true;
+          room.lastActivity = Date.now();
+          socketMeta.set(ws, { roomCode: code, playerId: seat.id });
+          send(ws, { type: "room_joined", code, playerId: seat.id, state: toSnapshot(room) });
+          broadcast(room, { type: "room_state", state: toSnapshot(room) }, seat.id);
+          return;
+        }
         send(ws, { type: "error", message: "Spillet er allerede i gang i dette rum." });
         return;
       }
